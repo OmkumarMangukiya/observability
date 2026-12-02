@@ -7,7 +7,7 @@
 | 1 | Repo skeleton + CLAUDE.md | ✅ Done |
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
-| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.4 done) |
+| 4 | Detection and localization by hand | ✅ Done (M4.1–M4.5) |
 | 5 | Agent tools | ⬜ |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
@@ -18,12 +18,12 @@
 Phase 4 builds no new features. You take each fault from Phase 3, investigate it manually (Grafana + the Prometheus/Loki/Tempo HTTP APIs, no helper code), and write down the queries and decision rules you used. That written record becomes the specification for the agent's tools in Phase 5. Each practice step pairs two faults that look similar but must be told apart — that discrimination is the skill the agent needs.
 
 **Definition of done (whole phase):**
-- [ ] Every HTTP-toggle fault scenario runs end-to-end with `python -m faults.run run <scenario>`
-- [ ] Each fault scenario has a completed worksheet with observed evidence (the query and its result), not just "done"
-- [ ] `ServiceDown` drilled manually (`docker compose stop payments`) and documented
-- [ ] Every query in `docs/investigation/queries.md` was executed against the live stack
-- [ ] `docs/investigation/agent-requirements.md` maps every scenario to a decision rule and a tool contract
-- [ ] `pytest -q` passes; `ruff check .` clean
+- [x] Every HTTP-toggle fault scenario runs end-to-end with `python -m faults.run run <scenario>` (bad_deploy additionally needs the env-var recreate — documented in its catalog entry)
+- [x] Each fault scenario has a completed worksheet with observed evidence (the query and its result), not just "done"
+- [x] `ServiceDown` drilled manually (`docker compose stop payments`) and documented
+- [x] Every query in `docs/investigation/queries.md` was executed against the live stack
+- [x] `docs/investigation/agent-requirements.md` maps every scenario to a decision rule and a tool contract
+- [x] `pytest -q` passes; `ruff check .` clean (119 passed, 2026-12-02)
 
 **Out of scope (do not build in Phase 4):** agent tools (Phase 5), the agent loop (Phase 6), evals (Phase 7), new services or faults, auto-remediation, Kubernetes, PagerDuty.
 
@@ -34,7 +34,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 | M4.2 | Investigation method + error drills (`random_500s`, `bad_deploy`) | ✅ |
 | M4.3 | Latency drills (`slow_endpoint`, `dependency_timeout`) | ✅ |
 | M4.4 | Silent and availability drills (`memory_leak`, `ServiceDown`) | ✅ |
-| M4.5 | Agent contract, gap list, results table | ⬜ |
+| M4.5 | Agent contract, gaps, results | ✅ |
 
 ### M4.1 — Drill runner + scenario catalog ✅
 - **Build:** `faults/__init__.py`, `faults/catalog.json` (one entry per drill: id, service, fault, params, traffic to drive, expected symptom), `faults/run.py` CLI with `list`, `enable`, `disable`, `run`. `run` enables a fault, drives traffic, optionally waits for the alert, then disables — or keeps it on with `--no-disable` so you can investigate in Grafana. Use JSON, not YAML: stdlib only, and PyYAML is dev-only.
@@ -103,7 +103,8 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 
 **Session hygiene:** one session = one box. Read only the files the box names — not the whole repo, not old playbooks, not all of `queries.md`. Paste evidence into the worksheet as you go. Before stopping: tick the box, and if you stop mid-box add a one-line "where I stopped" note. Never leave an unverified claim in a doc.
 
-### M4.5 — Agent contract, gaps, results ⬜
+### M4.5 — Agent contract, gaps, results ✅
+*(done 2026-12-02 — `docs/investigation/agent-requirements.md` written from the six worksheets + `queries.md` Q1–Q22: how the agent is woken (Prometheus `/api/v1/alerts`, never the delivered payload), the seven-step order with the three drill-forced additions (`check_up` first, the silent memory track, programmatic trace-id extraction), per-scenario decision rules with their flip conditions, 11 refined tool contracts (get_alert→list_alerts, find_traces loses its broken `status` param, list_recent_deploys→find_deploy_markers, +check_up/get_memory/probe_service/get_faults), the results table (lookups-to-conclusion per scenario), the gap list (memory alert/panel, deploy history, alert payload fields, Tempo status search, route-label loss, Loki lag), and the report contract with the "what would flip it" pattern. `docs/observability-agent-plan.md` section 8 gained a pointer noting the refined contracts win where the two disagree. `pytest -q` 119 passed; `ruff check .` clean. Phase 4 DoD all ticked.)*
 - **Build:** `docs/investigation/agent-requirements.md` — for each scenario: symptom, first discriminating query, decision rule, tool needed. Refine the section-8 tool signatures, write the investigation order and stop conditions, and add a results table (scenario, detection source, time-to-localize, gotchas) plus a gap list (memory alert/panel, deploy history, alert payload fields). Update `docs/observability-agent-plan.md` if a decision changes.
 - **Done when:** Phase 5 tools could be implemented from that doc alone, without redoing the drills.
 
@@ -125,6 +126,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] M4.2: Investigation method + error drills (method doc, worksheet template, both worksheets with live evidence, `queries.md`)
 - [x] M4.3: Latency drills (`playbooks/latency.md`, both worksheets with live evidence, p99 + TraceQL duration queries in `queries.md`, README latency discriminators)
 - [x] M4.4: Silent and availability drills (`playbooks/resources.md` + `playbooks/availability.md`, both worksheets with live evidence, `up`/memory/502 queries in `queries.md`, README availability discriminators)
+- [x] M4.5: Agent contract, gaps, results (`docs/investigation/agent-requirements.md` — per-scenario decision rules, refined tool contracts, results table, gap list; plan section 8 pointer added)
 
 ## In flight / Next
 - [x] **M3.1 — Payments service**
@@ -140,8 +142,8 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] **M4.2 — Investigation method + error drills**
 - [x] **M4.3 — Latency drills**
 - [x] **M4.4 — Silent and availability drills**
-- [ ] **M4.5 — Agent contract, gaps, results**
-- **Next:** M4.5 — agent contract, gaps, results (`docs/investigation/agent-requirements.md`; see the M4.5 section above for scope). Read TRACKER.md plus only the files that section names.
+- [x] **M4.5 — Agent contract, gaps, results**
+- **Next:** Phase 5 — agent tools. Implement the tool contracts in `docs/investigation/agent-requirements.md` (it is the spec; no drill re-runs needed). Break Phase 5 into small steps in this tracker before coding, one checkbox per session.
 
 ## Open questions / blockers
 - None blocking the plan itself.

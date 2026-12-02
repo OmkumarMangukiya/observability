@@ -122,6 +122,8 @@ Treat the agent as an investigator with tools.
 - `list_recent_deploys(since)`
 - `read_code(path, start_line, end_line)`
 
+**Refined (2026-12-02, M4.5):** the list above is the original sketch. The drill-verified contracts — shaped by the Phase 4 drills — live in `docs/investigation/agent-requirements.md`; where the two disagree, that file wins (e.g. `get_alert(alert_id)` became `list_alerts()`, `find_traces` lost its broken `status` parameter, `list_recent_deploys` became the honest `find_deploy_markers`, and `check_up`/`get_memory`/`probe_service`/`get_faults` were added).
+
 **Investigation flow:** alert arrives, check which metrics moved, find slow or failing traces, pull logs for those trace IDs, check recent deploys, read the suspect code, produce a report.
 
 **Report format (structured):** summary, affected service, endpoint, function, evidence list (each with source and query), suspected cause, confidence, recommended actions.
