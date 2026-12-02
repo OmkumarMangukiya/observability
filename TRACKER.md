@@ -1,4 +1,4 @@
-# Tracker — last updated 2026-11-18
+# Tracker — last updated 2026-12-02
 
 ## Phase status
 | Phase | Name | Status |
@@ -7,7 +7,7 @@
 | 1 | Repo skeleton + CLAUDE.md | ✅ Done |
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
-| 4 | Detection and localization by hand | 🔶 In progress (M4.1 done) |
+| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.2 done) |
 | 5 | Agent tools | ⬜ |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
@@ -31,7 +31,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 | Step | Scope | Status |
 |---|---|---|
 | M4.1 | Drill runner + scenario catalog | ✅ |
-| M4.2 | Investigation method + error drills (`random_500s`, `bad_deploy`) | ⬜ |
+| M4.2 | Investigation method + error drills (`random_500s`, `bad_deploy`) | ✅ |
 | M4.3 | Latency drills (`slow_endpoint`, `dependency_timeout`) | ⬜ |
 | M4.4 | Silent and availability drills (`memory_leak`, `ServiceDown`) | ⬜ |
 | M4.5 | Agent contract, gap list, results table | ⬜ |
@@ -42,7 +42,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - **Tests:** `tests/test_fault_catalog.py` — catalog is valid; every entry names a fault actually registered by the target service; enable/disable reach `/faults` and are idempotent. Add `"."` to pytest `pythonpath` in `pyproject.toml` so tests can import `faults`.
 - **Done when:** `python -m faults.run list` shows every scenario; enable/disable verified against the live service's `GET /faults`; tests pass; `ruff check .` clean.
 
-### M4.2 — Investigation method + error drills ⬜
+### M4.2 — Investigation method + error drills ✅
 
 **Goal:** write down how a human finds this class of fault, then prove it with two live drills whose evidence is pasted into the worksheets. This section becomes the specification the Phase 5 tools must satisfy.
 
@@ -56,22 +56,20 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - **Partial vs total:** random_500s leaves 2xx responses and `GET /payments/payment-999` still returns 404; bad_deploy has zero 2xx and that probe returns 500.
 - **The marker:** `{service_name="payments"} | json | event="deploy"` exists only for bad_deploy.
 
-**Problem found while planning — needs a decision before M4.2.4.** `bad_deploy` logs its `deploy` marker only at process boot (`services/payments/faults.py`, via the lifespan), but the runner enables faults at runtime through `POST /faults`. So `python -m faults.run run bad_deploy` never writes the marker, and the catalog's claim that Loki holds it is currently false. Recommended fix (approval pending):
-1. `docker-compose.yml` — add `FAULT_BAD_DEPLOY: ${FAULT_BAD_DEPLOY:-false}` to the payments environment.
-2. Run the drill as a real deploy: `FAULT_BAD_DEPLOY=true docker compose up -d payments`, which recreates the container and logs the marker at boot.
-3. Correct `faults/catalog.json`'s `bad_deploy.expected_symptom` to describe that sequence.
-
-Fallback if rejected: runner-only, no marker, and the worksheet's deploy step is marked "not observable — recorded as a gap for M4.5".
+**Problem found while planning — settled in M4.2.4 (compose fix applied, fallback not needed).** `bad_deploy` logs its `deploy` marker only at process boot (`services/payments/faults.py`, via the lifespan), but the runner enables faults at runtime through `POST /faults`. So `python -m faults.run run bad_deploy` never writes the marker, and the catalog's claim that Loki holds it was false. Applied fix:
+1. `docker-compose.yml` — added `FAULT_BAD_DEPLOY: ${FAULT_BAD_DEPLOY:-false}` to the payments environment (guarded by `tests/test_infra_configs.py::test_payments_receives_bad_deploy_fault_env`).
+2. The drill runs as a real deploy: `FAULT_BAD_DEPLOY=true docker compose up -d payments`, which recreates the container and logs the marker at boot.
+3. `faults/catalog.json`'s `bad_deploy.expected_symptom` now describes that sequence.
 
 **Done when:** both worksheets hold real observed evidence (the query *and* its result), every query in `queries.md` was executed against the live stack, and re-running either drill using only the doc reproduces the same conclusion.
 
 **Session checklist** — one box per session; tick it here before stopping. Read this file plus only the files named in the box.
 
-- [ ] **M4.2.1 — Method doc (no Docker needed).** Write `docs/investigation/README.md`: the seven-step order, and for each step the question it answers, where to look, and what to do next. Add the two discriminators above, stop conditions, and a note that this file is the Phase 5 spec. *Done when:* the order matches this tracker and the doc is readable without opening the repo.
-- [ ] **M4.2.2 — Worksheet template (no Docker needed).** Write `docs/investigation/playbook-template.md` with sections: scenario, setup commands, alert, scope, service, route, trace, logs, deploy, conclusion/confidence, gotchas, look-alike discrimination. *Done when:* a future session can fill it top-to-bottom without inventing fields.
-- [ ] **M4.2.3 — Stack + `random_500s` drill.** Start Docker Desktop, `docker compose up -d --build`, wait until targets are `up`. Run `python -m faults.run run random_500s --no-disable --wait-alert`. Capture for the worksheet: firing `ALERTS` and the webhook payload, 5xx ratio per service and per route, request rate, one real trace ID with its spans, the failing log lines, and `curl -o /dev/null -w '%{http_code}' localhost:8002/payments/payment-999` (expect 404). Disable the fault. Paste real output into `playbooks/errors.md`. *Done when:* the worksheet's conclusion is supported by pasted evidence, not prose.
-- [ ] **M4.2.4 — `bad_deploy` decision + drill.** Apply the recommended compose fix (or the fallback), start payments as a bad deploy, drive traffic with `python -m faults.run run bad_deploy --no-disable`, and capture the same evidence plus `{service_name="payments"} | json | event="deploy"` and the direct probe (expect 500). Restore with `docker compose up -d payments`. Fill the second worksheet. If the compose fix is used, add the config test in `tests/test_infra_configs.py` and update the catalog wording. *Done when:* the marker is shown with its timestamp next to the first failing request.
-- [ ] **M4.2.5 — Consolidate + verify.** Move every executed query into `queries.md` with its run command and observed result. Run `pytest -q`, `ruff check .`, and `ruff format --check` on touched files. Tick M4.2, its step-index row, and the Done list; set Next to M4.3. *Done when:* the phase DoD items for this step are all true.
+- [x] **M4.2.1 — Method doc (no Docker needed).** Write `docs/investigation/README.md`: the seven-step order, and for each step the question it answers, where to look, and what to do next. Add the two discriminators above, stop conditions, and a note that this file is the Phase 5 spec. *Done when:* the order matches this tracker and the doc is readable without opening the repo.
+- [x] **M4.2.2 — Worksheet template (no Docker needed).** Write `docs/investigation/playbook-template.md` with sections: scenario, setup commands, alert, scope, service, route, trace, logs, deploy, conclusion/confidence, gotchas, look-alike discrimination. *Done when:* a future session can fill it top-to-bottom without inventing fields.
+- [x] **M4.2.3 — Stack + `random_500s` drill.** *(done 2026-12-02 — worksheet filled with live evidence in `docs/investigation/playbooks/errors.md`; new gaps for M4.2.5: Tempo `/api/search` returns empty, injected 500s carry `http_route="unmatched"`, Alertmanager delivers one group representative.)* Start Docker Desktop, `docker compose up -d --build`, wait until targets are `up`. Run `python -m faults.run run random_500s --no-disable --wait-alert`. Capture for the worksheet: firing `ALERTS` and the webhook payload, 5xx ratio per service and per route, request rate, one real trace ID with its spans, the failing log lines, and `curl -o /dev/null -w '%{http_code}' localhost:8002/payments/payment-999` (expect 404). Disable the fault. Paste real output into `playbooks/errors.md`. *Done when:* the worksheet's conclusion is supported by pasted evidence, not prose.
+- [x] **M4.2.4 — `bad_deploy` decision + drill.** *(done 2026-12-02 — compose fix applied and drilled live; worksheet filled in `docs/investigation/playbooks/errors.md`; marker observed at 06:15:59Z, ~50 s before the first failing request; new gaps for M4.2.5: Tempo returns OTLP batch JSON, Alertmanager delivery shape varies per run.)* Apply the recommended compose fix (or the fallback), start payments as a bad deploy, drive traffic with `python -m faults.run run bad_deploy --no-disable`, and capture the same evidence plus `{service_name="payments"} | json | event="deploy"` and the direct probe (expect 500). Restore with `docker compose up -d payments`. Fill the second worksheet. If the compose fix is used, add the config test in `tests/test_infra_configs.py` and update the catalog wording. *Done when:* the marker is shown with its timestamp next to the first failing request.
+- [x] **M4.2.5 — Consolidate + verify.** *(done 2026-12-02 — `queries.md` written from both worksheets: 15 executed queries, each with its command and observed result; new sharp edge found while consolidating: webhook-receiver logs are not in Loki, delivered payloads are read via `docker compose logs webhook-receiver`; `pytest -q` 119 passed, `ruff check .` and `ruff format --check` clean.)* Move every executed query into `queries.md` with its run command and observed result. Run `pytest -q`, `ruff check .`, and `ruff format --check` on touched files. Tick M4.2, its step-index row, and the Done list; set Next to M4.3. *Done when:* the phase DoD items for this step are all true.
 
 **Sequencing note:** M4.2.3 and M4.2.4 must be separated by ~6 minutes idle. The alert uses a 5-minute rate window, so a back-to-back drill would inherit the previous firing alert and make the evidence ambiguous.
 
@@ -109,6 +107,7 @@ Fallback if rejected: runner-only, no marker, and the worksheet's deploy step is
 - [x] Phase 2: Milestone 1 — one request fully visible (M1.1–M1.11)
 - [x] Phase 3: Expand and break things (M3.1–M3.9)
 - [x] M4.1: Drill runner + scenario catalog
+- [x] M4.2: Investigation method + error drills (method doc, worksheet template, both worksheets with live evidence, `queries.md`)
 
 ## In flight / Next
 - [x] **M3.1 — Payments service**
@@ -121,11 +120,11 @@ Fallback if rejected: runner-only, no marker, and the worksheet's deploy step is
 - [x] **M3.8 — Alert rules + Alertmanager**
 - [x] **M3.9 — Smoke, docs, acceptance**
 - [x] **M4.1 — Drill runner + scenario catalog**
-- [ ] **M4.2 — Investigation method + error drills**
+- [x] **M4.2 — Investigation method + error drills**
 - [ ] **M4.3 — Latency drills**
 - [ ] **M4.4 — Silent and availability drills**
 - [ ] **M4.5 — Agent contract, gaps, results**
-- **Next:** M4.2.1 — write `docs/investigation/README.md` (no Docker needed). Work through the M4.2 session checklist one box per chat; leave a one-line "where I stopped" note if a box is unfinished.
+- **Next:** M4.3 — latency drills. Write `docs/investigation/playbooks/latency.md` with worksheets for `slow_endpoint` and `dependency_timeout`, extend `queries.md` with the per-service p99 query and a TraceQL duration search, and prove the span-self-time rule ("slow itself" vs "slow dependency") with live drills.
 
 ## Open questions / blockers
 - None blocking the plan itself.
