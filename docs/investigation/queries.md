@@ -1,20 +1,23 @@
-# Queries — every lookup executed during the M4.2 drills
+# Queries — every lookup executed during the M4.2 and M4.3 drills
 
 This is the executed companion to `README.md`. The README gives the method's
 *shape*; this file holds the queries that actually ran against the live stack
-on 2026-12-02 during the `random_500s` and `bad_deploy` drills, each with the
+on 2026-12-02 during the `random_500s` and `bad_deploy` drills (M4.2) and the
+`slow_endpoint` and `dependency_timeout` drills (M4.3), each with the
 exact command and the result observed at the time. Nothing here is
 hypothetical — if a query is listed, it ran. Phase 5 tools must reproduce
 these lookups and cope with the results shown, including the failures
 (Tempo search coming back empty is a real observed result, not a typo).
 
-Queries that have **not** run yet are not listed. The p99 latency query and
-the TraceQL duration search get executed and appended by M4.3; the memory and
-`up == 0` checks by M4.4. Don't add a query here before you've pasted its
-result.
+Queries that have **not** run yet are not listed. The p99 and TraceQL
+duration queries ran with the M4.3 latency drills (Q16–Q19 below); the
+memory and `up == 0` checks remain for M4.4. Don't add a query here before
+you've pasted its result.
 
 Notation: **W1** = the `random_500s` worksheet, **W2** = the `bad_deploy`
-worksheet, both in `playbooks/errors.md`. Timestamps are UTC, as logged.
+worksheet, both in `playbooks/errors.md`; **L1** = `slow_endpoint`, **L2** =
+`dependency_timeout`, both in `playbooks/latency.md`. Timestamps are UTC, as
+logged.
 
 ## Quick index
 
@@ -35,6 +38,10 @@ worksheet, both in `playbooks/errors.md`. Timestamps are UTC, as logged.
 | Q13 | 7 Deploy | Loki `event="deploy"` | W1 empty; W2 marker ~50 s before first failure |
 | Q14 | probe | `GET /payments/payment-999` | 404 (W1, app alive) vs 500 (W2, process broken) |
 | Q15 | control | `GET /faults` | `[]` when clean; names the active fault when on |
+| Q16 | 2 Scope | p99 per service | L1: 4.97/7.475/7.475 ladder; L2: all three pinned at 10 (bucket ceiling); empty window → NaN |
+| Q17 | 4 Route | p99 by route on the suspect | L1: only `/payments/process` slow (4.975 vs 0.036 elsewhere) |
+| Q18 | 5 Trace | TraceQL duration search | **works** — matched 3.1 s (L1) and ~30 s (L2) payments spans; no time window on results |
+| Q19 | 6 Logs | Loki `payments_call_failed` | L2: `reason=timeout`, +10.02 s after the hang; L1: zero lines |
 
 ## Step 1 — Alert
 
@@ -176,8 +183,9 @@ drill. (The `up == 0` *alert-shaped* variant gets exercised in M4.4's
 `ServiceDown` drill.)
 
 **Not run in these drills, on purpose:** the p99 latency query — an
-error-rate alert gives no reason to suspect latency. M4.3 executes and adds
-it. Listing unexecuted queries here would break the file's one rule.
+error-rate alert gives no reason to suspect latency. It ran with the M4.3
+latency drills and is Q16 below. Listing unexecuted queries here would
+break the file's one rule.
 
 ## Step 4 — Route
 
@@ -203,6 +211,13 @@ not under the real route — the fault middleware answers before FastAPI
 matches a route, so the route label is never set. The signal that survives
 is **"are 2xx still flowing on real routes?"** Here `/payments/process`
 still serves 200s at 0.138 req/s → **partial** failure.
+
+Re-run in the **L2** (`dependency_timeout`) drill: route labels stay intact —
+`orders: /orders → 504`, `payments: /payments/process → 400` (the client was
+already gone when payments finally answered, ~30 s late). Delay-style faults
+sleep and then pass the request through, so the `unmatched` loss never
+happens for them; it only occurs when the fault itself answers
+(`random_500s`, `bad_deploy`).
 
 ### Q7 — 2xx by route (total-failure check)
 
@@ -427,10 +442,139 @@ deploy (the env var, not a POST, activated it), and `[]` after each
 teardown. The closing alerts query returned no firing alerts after both
 teardowns.
 
+**M4.3 session note** (the latency drills followed the same pattern):
+`GET /faults` returned `[]` before each drill, reported the named fault
+(`slow_endpoint`, then `dependency_timeout`) while each was on, and `[]`
+after each teardown. The closing alerts check after L2 was taken once the
+window drained — at **12:36:02Z** it returned
+`{"status":"success","data":{"alerts":[]}}`: no firing or pending alerts,
+matching the drain estimate (~12:32:35Z). Stop condition "recovered" holds
+for the whole phase-4 drill set so far.
+
+## The M4.3 latency drills — Q16–Q19
+
+Executed 2026-12-02 during the `slow_endpoint` (L1) and `dependency_timeout`
+(L2) drills; worksheets with the full span tables in `playbooks/latency.md`.
+The pair proves the phase's one rule — the guilty service is the span whose
+self-time dominates — and adds the two latency lookups the method needed.
+
+### Q16 — p99 per service
+
+**Tells you:** which services are slow and (read as a ladder) where the
+time stacks. This is the `HighLatencyP99` rule's own expression, split by
+service.
+
+```promql
+histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket[5m])) by (le, service_name))
+```
+
+Observed in **L1** (values are bucket-interpolated, not exact):
+
+```
+payments: 4.968s   ← real duration ~3.1 s
+gateway:  7.475s    ← real duration ~6.2 s
+orders:   7.475s
+```
+
+The ladder shape — payments lowest, both upstreams equal and higher —
+already points at payments: one `GET /orders` stacks **two sequential**
+3 s payments calls, so upstream accumulates what the origin spends.
+
+Observed in **L2**:
+
+```
+orders: p99=10s   gateway: p99=10s   payments: p99=10s
+```
+
+All three pinned at exactly 10 — the histogram's highest finite bucket edge.
+payments' real samples are ~30 s and overflow the bucket; p99 silently
+clips to 10. And before the first timeout landed, orders/gateway read
+`NaN` — an empty 5-minute window renders as NaN, not 0.
+
+Three facts for Phase 5: p99 is quantized to bucket edges (exact numbers
+live in traces and `duration_ms`); p99 = the top bucket edge means "at
+least this slow, could be far worse"; p99 = NaN means "no data in the
+window", never "fast".
+
+### Q17 — p99 by route on the suspect
+
+**Tells you:** which endpoint is slow — the latency version of the Q6 route
+split, runnable as soon as step 2/3 names a suspect.
+
+```promql
+histogram_quantile(0.99, sum(rate(http_server_request_duration_seconds_bucket{service_name="payments"}[5m])) by (le, http_route))
+```
+
+Observed in **L1**:
+
+```
+/faults:            p99 = 0.036s
+/payments/process:  p99 = 4.975s
+```
+
+One route slow, everything else instant — combined with L1's route×status
+result (200s still flowing on `/payments/process` at 0.034 req/s), the
+picture is "one endpoint delayed, nothing broken".
+
+### Q18 — TraceQL duration search (works — the status search's sibling that returns results)
+
+**Tells you:** slow traces of a service, straight from Tempo — no Loki
+`fault_injected` detour needed. The counterpart of Q9, with `duration`
+instead of `status`.
+
+```bash
+curl -sG localhost:3200/api/search --data-urlencode 'q={ resource.service.name = "payments" && duration > 2s }'
+```
+
+Observed in **L1** — matched spans with per-span durations:
+
+```json
+{"traces":[{"traceID":"5fa4a4921a6a4a27268ae8f88d060b87","rootServiceName":"gateway","rootTraceName":"GET /orders","durationMs":6282,"spanSet":{"spans":[{"spanID":"edbf2520ff224e14","durationNanos":"3175628448"},{"spanID":"38d2e704aff03780","durationNanos":"3096018592"}],"matched":2}}]}
+```
+
+Observed in **L2** — the drill's ~30 s hanging spans matched
+(`durationMs: 29998/29999`), with two caveats recorded live: the search
+**also returned L1's traces** (no time window on `/api/search` — stale
+traces pollute; pass bounds or filter by timestamp), and freshly-ingested
+traces showed `"rootServiceName": "<root span not yet received>"` (search
+index lag; the trace is already complete when fetched by id, Q10's path).
+
+For Phase 5: latency hunting has a direct Tempo path (`duration > Xs`);
+error hunting still needs the Loki → trace-id → fetch-by-id fallback from
+Q9's gap. Same endpoint, different reliability per intrinsic.
+
+### Q19 — the caller gave up: `payments_call_failed`
+
+**Tells you:** which dependency orders lost patience with, why, and after
+how long — the log event that separates "slow dependency" from "slow
+itself" before any trace is pulled.
+
+```logql
+{service_name="orders"} | json | event="payments_call_failed"
+```
+
+Observed in **L2** (same trace id as payments' `fault_injected`,
+`4d7e96ca20f34fe3edd2cb92864173a9`):
+
+```json
+{"dependency": "payments", "order_id": "order-1", "reason": "timeout", "timeout_seconds": 10.0, "error": "timed out", "event": "payments_call_failed", "service": "orders", "trace_id": "4d7e96ca20f34fe3edd2cb92864173a9", "level": "error", "timestamp": "2026-12-02T12:26:03.887614Z"}
+```
+
+The deltas on one trace id tell the whole story: payments' hang starts
+12:25:53.868 → orders gives up 12:26:03.887 (**+10.02 s**, its own
+`timeout_seconds=10.0`) → payments finishes alone 12:26:23.868 (**+30.00 s**,
+`status_code=400, duration_ms=30001` — it answered into a dead connection).
+The `dependency=` field names the next hop to investigate.
+
+Observed in **L1**: the same query returns **zero lines** — orders never
+gave up, it just waited and got its 200s. That presence-vs-absence is the
+fastest log-level separator between the two latency scenarios.
+
 ## Reproducing the drills
 
 The full setup and teardown command sequences, with runner output, are in
-the worksheets (`playbooks/errors.md`). Short version:
+the worksheets (`playbooks/errors.md`, `playbooks/latency.md`). Short
+version:
 
 ```bash
 # W1 — runtime fault, runner does everything:
@@ -441,7 +585,14 @@ python -m faults.run disable random_500s        # after evidence is pasted
 FAULT_BAD_DEPLOY=true docker compose up -d payments   # the deploy
 python -m faults.run run bad_deploy --no-disable     # traffic only
 docker compose up -d payments                         # restore (no env var)
+
+# L1 / L2 — runtime faults, runner does everything:
+python -m faults.run run slow_endpoint --no-disable --wait-alert
+python -m faults.run disable slow_endpoint
+python -m faults.run run dependency_timeout --no-disable --wait-alert
+python -m faults.run disable dependency_timeout
 ```
 
 Keep ~6 minutes of idle between drills — the 5-minute rate window makes
-back-to-back evidence ambiguous.
+back-to-back evidence ambiguous (verified again in M4.3: L1's resolved
+webhook deliveries landed at 12:25:35, L2's first hang started 12:25:53).

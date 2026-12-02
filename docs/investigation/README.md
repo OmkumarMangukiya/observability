@@ -10,10 +10,11 @@ satisfy exactly this order, these lookups, and these decision rules. Anything
 an agent cannot do here is a gap to record for `agent-requirements.md` (M4.5).
 
 **Scope of this version:** the method below covers every fault class in the
-catalog, but the proven discriminators are only the M4.2 error pair
-(`random_500s` vs `bad_deploy`). The latency pair (`slow_endpoint` vs
-`dependency_timeout`) is proven in M4.3, and the availability pair
-(`memory_leak` vs `ServiceDown`) in M4.4.
+catalog, but the proven discriminators are the M4.2 error pair
+(`random_500s` vs `bad_deploy`) and the M4.3 latency pair (`slow_endpoint`
+vs `dependency_timeout`, proven 2026-12-02 — see
+`playbooks/latency.md`). The availability pair (`memory_leak` vs
+`ServiceDown`) is proven in M4.4.
 
 **One honesty rule:** the queries here are starting points in their intended
 shape, not verified evidence. The executed form of every query, with its real
@@ -191,22 +192,28 @@ service — you'll drown in log lines from the wrong one.
   # `status` is a NAMED intrinsic: compare to `error`, never to a number.
   { resource.service.name = "payments" && status = error }
 
+  # latency variant — this one WORKS on this stack (verified in the
+  # M4.3 drills, see playbooks/latency.md):
+  { resource.service.name = "payments" && duration > 2s }
+
   # fetch one whole trace by id (the Accept header is required,
   # otherwise Tempo returns protobuf instead of JSON)
   curl -s -H 'Accept: application/json' localhost:3200/api/traces/<trace_id>
   ```
-  **Verified caveat:** on this stack the search above executed but returned
-  `"traces": []` even while payments error spans existed (recorded as a gap for
-  M4.5). The reliable path to a failing trace is: take the `trace_id` from the
-  Loki `event="fault_injected"` line (step 6's query shape), then fetch it by
-  id as above.
+  **Verified caveat:** on this stack the `status = error` search executed
+  but returned `"traces": []` even while payments error spans existed
+  (recorded as a gap for M4.5) — while the `duration > 2s` variant returned
+  matched slow traces directly. So: for latency, search Tempo by duration;
+  for errors, take the `trace_id` from the Loki `event="fault_injected"`
+  line (step 6's query shape), then fetch it by id as above.
 - **Next:** read the trace top-down. The guilty span is the deepest one with
   an error status, or — for latency cases — the span whose **self-time**
   (its duration minus its children's) dominates. "Slow itself" vs "slow
   because of a dependency" is decided right here: compare the span's duration
-  with its children's. This is the discriminator M4.3 will prove with
-  `slow_endpoint` and `dependency_timeout`. Note the `trace_id` — step 6
-  needs it — then step 6.
+  with its children's. This is the discriminator M4.3 proved with
+  `slow_endpoint` and `dependency_timeout` (see "The two latency
+  discriminators" below). Note the `trace_id` — step 6 needs it — then
+  step 6.
 
 ### Step 6 — Logs
 
@@ -270,11 +277,32 @@ curl -o /dev/null -w '%{http_code}' localhost:8002/payments/payment-999
 # 404 → app logic alive (partial fault)   500 → process broken (bad deploy)
 ```
 
-The latency pair (`slow_endpoint` vs `dependency_timeout` — span self-time
-versus child-waiting) and the availability pair (`memory_leak` vs
-`ServiceDown`) get their own discriminator tables when M4.3 and M4.4 prove
-them. The method above already covers where they get decided: step 5 for
-latency, steps 2 and 7 for availability and memory.
+## The two latency discriminators (M4.3's lesson)
+
+`slow_endpoint` and `dependency_timeout` both fire `HighLatencyP99` on all
+three services and both make `GET /orders` take seconds at the gateway. In
+**both** the guilty span is the deepest one whose self-time equals its whole
+duration (payments, no children). What differs is whether that span ever
+answers inside the caller's patience — and three signals expose it:
+
+| Signal | `slow_endpoint` (3 s delay) | `dependency_timeout` (30 s hang) |
+|---|---|---|
+| Status codes end-to-end | all 200 (`traffic done: {200: 4}`) | 504s at orders and gateway — `HighErrorRate` fires too |
+| Orders' logs | no `payments_call_failed` | `payments_call_failed`, `reason="timeout"` — the `dependency=` field names the next hop |
+| Span math | parents contain their children (payments span 3.1 s inside orders' 6.3 s) | the orders CLIENT span (10 s) is **shorter than its own child** (payments, 30 s) — the caller gave up; negative "self-time" is the signature |
+| payments' own view | 200, `duration_ms ≈ 3100` | **400**, `duration_ms ≈ 30001` — answered into a dead connection; no 5xx, so no error alert ever names payments |
+
+1. **Self-time vs child-time** (step 5): the guilty service is the span
+   whose self-time dominates; relays show self-times of ~2 ms. A child
+   longer than its parent means the caller timed out and walked away.
+2. **Patience** (steps 4 and 6): a dependency that answers late-but-in-time
+   is `slow_endpoint`; one that answers after the caller's own timeout is
+   `dependency_timeout`, and the caller's `*_call_failed` line says so
+   first.
+
+Full evidence: `playbooks/latency.md`; executed queries Q16–Q19 in
+`queries.md`. The availability pair (`memory_leak` vs `ServiceDown`) gets
+its table when M4.4 proves it.
 
 ## Stop conditions
 
@@ -312,11 +340,21 @@ the 5-minute window drains before you captured it.
   `request_completed` log line. The trace span's `http.route` keeps the real
   route. Attribute routes via traces, and read partial-vs-total as "are 2xx
   still flowing on real routes?" (verified in the `random_500s` drill).
-- **Tempo search can come back empty:** a valid
+- **Tempo search: `status` comes back empty, `duration` works.** A valid
   `{ resource.service.name = "..." && status = error }` search returned zero
-  traces on this stack while error spans existed. Until that is fixed, get
-  trace IDs from Loki's `fault_injected` lines and fetch by id — with
-  `Accept: application/json`. Gap recorded for M4.5.
+  traces on this stack while error spans existed — but
+  `{ ... && duration > 2s }` returned matched slow traces directly
+  (verified in the M4.3 drills). So: error drills get trace IDs from Loki's
+  `fault_injected` lines and fetch by id — with `Accept: application/json`;
+  latency drills can search Tempo directly. The search endpoint takes **no
+  time window** by default, so older drills' traces pollute results — pass
+  bounds or filter by timestamp. Status-search gap recorded for M4.5.
+- **p99 is bucket-quantized and window-sensitive:** `histogram_quantile`
+  interpolates inside bucket edges (a real 3 s shows as ~5, a real 6 s as
+  ~7.5), clips to the top finite bucket edge when true latency overflows it
+  (a real 30 s showed as exactly 10), and returns **NaN** when the window
+  holds no samples ("no data", not "fast"). Exact durations live in traces
+  and the `duration_ms` log field, never in p99.
 - **Alertmanager delivers one representative per group:** three firing alerts
   arrived as a single-alert payload naming orders in one run and payments in
   another — the agent cannot assume which service the payload names.

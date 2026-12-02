@@ -7,7 +7,7 @@
 | 1 | Repo skeleton + CLAUDE.md | ✅ Done |
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
-| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.2 done) |
+| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.3 done) |
 | 5 | Agent tools | ⬜ |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
@@ -32,7 +32,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 |---|---|---|
 | M4.1 | Drill runner + scenario catalog | ✅ |
 | M4.2 | Investigation method + error drills (`random_500s`, `bad_deploy`) | ✅ |
-| M4.3 | Latency drills (`slow_endpoint`, `dependency_timeout`) | ⬜ |
+| M4.3 | Latency drills (`slow_endpoint`, `dependency_timeout`) | ✅ |
 | M4.4 | Silent and availability drills (`memory_leak`, `ServiceDown`) | ⬜ |
 | M4.5 | Agent contract, gap list, results table | ⬜ |
 
@@ -78,10 +78,12 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - Paste evidence into `playbooks/errors.md` as you go, so later sessions never re-run a drill.
 - Before stopping: tick the box, and if you stop mid-box add a one-line "where I stopped" note. Never leave an unverified claim in a doc.
 
-### M4.3 — Latency drills ⬜
+### M4.3 — Latency drills ✅
 - **Build:** `docs/investigation/playbooks/latency.md` and worksheets for `slow_endpoint` (fixed 3 s delay) and `dependency_timeout`. Extend `queries.md` with per-service p99 and a TraceQL duration search.
 - **The lesson:** the guilty service is the span whose self-time dominates. For `slow_endpoint`, payments is slow itself; for `dependency_timeout`, orders waits 10 s on payments, logs `payments_call_failed`, and gateway answers 504. Tell "slow itself" apart from "slow dependency" by comparing a span's duration with its children's.
 - **Verified:** the written rule correctly classifies both scenarios, backed by traces actually pulled during the drills.
+
+*(done 2026-12-02 — both worksheets filled with live evidence in `playbooks/latency.md`; `queries.md` extended with Q16–Q19 (p99 per service, p99 by route, TraceQL duration search, `payments_call_failed`); README gained the latency discriminator table plus updated step-5 queries and sharp edges. New sharp edges for M4.5: the TraceQL `duration` search works while `status` search still returns empty (latency has a direct Tempo path, errors need the Loki fallback); `/api/search` takes no time window so old drills' traces pollute; p99 clips to the 10 s bucket ceiling when real latency is 30 s and reads NaN on an empty window; a caller timeout shows up as a child span outliving its parent (negative self-time); payments' hung requests record 400 — not 5xx — so no error alert ever names the guilty service; resolved webhook deliveries observed for real between the drills, fingerprints stable per (alert, service).)*
 
 ### M4.4 — Silent and availability drills ⬜
 - **Build:** `docs/investigation/playbooks/resources.md`, `docs/investigation/playbooks/availability.md`, and one worksheet each.
@@ -108,6 +110,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] Phase 3: Expand and break things (M3.1–M3.9)
 - [x] M4.1: Drill runner + scenario catalog
 - [x] M4.2: Investigation method + error drills (method doc, worksheet template, both worksheets with live evidence, `queries.md`)
+- [x] M4.3: Latency drills (`playbooks/latency.md`, both worksheets with live evidence, p99 + TraceQL duration queries in `queries.md`, README latency discriminators)
 
 ## In flight / Next
 - [x] **M3.1 — Payments service**
@@ -121,10 +124,10 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] **M3.9 — Smoke, docs, acceptance**
 - [x] **M4.1 — Drill runner + scenario catalog**
 - [x] **M4.2 — Investigation method + error drills**
-- [ ] **M4.3 — Latency drills**
+- [x] **M4.3 — Latency drills**
 - [ ] **M4.4 — Silent and availability drills**
 - [ ] **M4.5 — Agent contract, gaps, results**
-- **Next:** M4.3 — latency drills. Write `docs/investigation/playbooks/latency.md` with worksheets for `slow_endpoint` and `dependency_timeout`, extend `queries.md` with the per-service p99 query and a TraceQL duration search, and prove the span-self-time rule ("slow itself" vs "slow dependency") with live drills.
+- **Next:** M4.4 — silent and availability drills. Write `docs/investigation/playbooks/resources.md` and `availability.md` with one worksheet each: `memory_leak` (no alert — find it from `process_resident_memory_bytes{service_name="payments"}` climbing) and `ServiceDown` (manual `docker compose stop payments`, then `up == 0` and 502s at the gateway). Record the gaps (no memory alert, no memory panel) for M4.5.
 
 ## Open questions / blockers
 - None blocking the plan itself.
