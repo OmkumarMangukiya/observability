@@ -29,7 +29,7 @@
         "requests": 10,
         "interval_seconds": 0.2
       },
-      "expected_symptom": "Every application request to payments returns 500 and every GET /orders at the gateway returns 502. Loki holds a deploy marker with git_sha=badc0de. HighErrorRate fires.",
+      "expected_symptom": "Enabled by recreating the container as a real deploy (FAULT_BAD_DEPLOY=true docker compose up -d payments): payments logs a deploy marker with git_sha=badc0de at boot, then every application request returns 500 and every GET /orders at the gateway returns 502. The runner only drives traffic; its runtime enable via POST /faults never logs the marker. HighErrorRate fires.",
       "expected_alert": "HighErrorRate"
     },
     {

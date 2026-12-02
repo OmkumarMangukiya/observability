@@ -31,6 +31,7 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      FAULT_BAD_DEPLOY: ${FAULT_BAD_DEPLOY:-false}
 
   gateway:
     image: observability-services:dev

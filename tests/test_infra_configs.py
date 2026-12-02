@@ -234,6 +234,12 @@ def test_compose_wires_alertmanager_and_webhook_receiver() -> None:
     assert "webhook-receiver" in services["alertmanager"]["depends_on"]
 
 
+def test_payments_receives_bad_deploy_fault_env() -> None:
+    """FAULT_BAD_DEPLOY reaches payments, defaulting to off."""
+    environment = _load_compose()["services"]["payments"]["environment"]
+    assert environment["FAULT_BAD_DEPLOY"] == "${FAULT_BAD_DEPLOY:-false}"
+
+
 def test_loki_config_uses_single_binary_filesystem_storage() -> None:
     """Loki runs single-binary: no auth, schema v13, filesystem storage."""
     config = _load_yaml(LOKI_CONFIG_PATH)
