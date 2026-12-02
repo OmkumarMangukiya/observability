@@ -14,7 +14,8 @@ catalog, but the proven discriminators are the M4.2 error pair
 (`random_500s` vs `bad_deploy`) and the M4.3 latency pair (`slow_endpoint`
 vs `dependency_timeout`, proven 2026-12-02 — see
 `playbooks/latency.md`). The availability pair (`memory_leak` vs
-`ServiceDown`) is proven in M4.4.
+`ServiceDown`) is proven too (2026-12-02 — see
+`playbooks/resources.md` and `playbooks/availability.md`).
 
 **One honesty rule:** the queries here are starting points in their intended
 shape, not verified evidence. The executed form of every query, with its real
@@ -301,8 +302,27 @@ answers inside the caller's patience — and three signals expose it:
    first.
 
 Full evidence: `playbooks/latency.md`; executed queries Q16–Q19 in
-`queries.md`. The availability pair (`memory_leak` vs `ServiceDown`) gets
-its table when M4.4 proves it.
+`queries.md`.
+
+## The two silent/availability discriminators (M4.4's lesson)
+
+`memory_leak` and `ServiceDown` both leave the error metrics naming only
+the relays — or nobody at all. Five signals separate them:
+
+| Signal | `memory_leak` (1 MiB retained per request) | `ServiceDown` (container stopped) |
+|---|---|---|
+| Alert fired | **none** — no rule watches memory; the burst only pushed `HighLatencyP99` to *pending* | `ServiceDown` **critical** (`job`/`instance` labels, no `service_name`) + relay `HighErrorRate`/`HighLatencyP99` warnings |
+| `up` (payments) | **1** — scrape fine on every sample | **0** |
+| payments memory series (`process_resident_memory_bytes{job="payments"}`) | **climbing** — +101 MiB in ~20 s, plateau after | **gone** — dead process, no series to read |
+| gateway `GET /orders` | **200** (all 50 drill requests) | **502** × 10, each ~4 s |
+| How you discover it | **manual memory check** — nothing fires; a sustained leak may surface as a latency alert first | **the alert** — then `up == 0` names the service |
+
+Two rules fall out: a service with `up == 1` and all-200 traffic can still
+be dying inside (check RSS unprompted), and a `service_name`-filtered alert
+reader misses the one alert that names a dead service (`ServiceDown`
+carries only `job`/`instance`). Full evidence:
+`playbooks/resources.md`, `playbooks/availability.md`; executed queries
+Q20–Q22 in `queries.md`.
 
 ## Stop conditions
 

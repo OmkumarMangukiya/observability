@@ -7,7 +7,7 @@
 | 1 | Repo skeleton + CLAUDE.md | ✅ Done |
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
-| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.3 done) |
+| 4 | Detection and localization by hand | 🔶 In progress (M4.1–M4.4 done) |
 | 5 | Agent tools | ⬜ |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
@@ -33,7 +33,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 | M4.1 | Drill runner + scenario catalog | ✅ |
 | M4.2 | Investigation method + error drills (`random_500s`, `bad_deploy`) | ✅ |
 | M4.3 | Latency drills (`slow_endpoint`, `dependency_timeout`) | ✅ |
-| M4.4 | Silent and availability drills (`memory_leak`, `ServiceDown`) | ⬜ |
+| M4.4 | Silent and availability drills (`memory_leak`, `ServiceDown`) | ✅ |
 | M4.5 | Agent contract, gap list, results table | ⬜ |
 
 ### M4.1 — Drill runner + scenario catalog ✅
@@ -85,10 +85,23 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 
 *(done 2026-12-02 — both worksheets filled with live evidence in `playbooks/latency.md`; `queries.md` extended with Q16–Q19 (p99 per service, p99 by route, TraceQL duration search, `payments_call_failed`); README gained the latency discriminator table plus updated step-5 queries and sharp edges. New sharp edges for M4.5: the TraceQL `duration` search works while `status` search still returns empty (latency has a direct Tempo path, errors need the Loki fallback); `/api/search` takes no time window so old drills' traces pollute; p99 clips to the 10 s bucket ceiling when real latency is 30 s and reads NaN on an empty window; a caller timeout shows up as a child span outliving its parent (negative self-time); payments' hung requests record 400 — not 5xx — so no error alert ever names the guilty service; resolved webhook deliveries observed for real between the drills, fingerprints stable per (alert, service).)*
 
-### M4.4 — Silent and availability drills ⬜
+### M4.4 — Silent and availability drills ✅
+*(done 2026-12-02 — both worksheets filled with live evidence; `queries.md` extended with Q20–Q22; README gained the availability five-signal discriminator table. Sharp edges for M4.5, summed from both drills: no memory alert and no memory panel, `process_*` metrics carry `job`/`instance` not `service_name`, the 5xx-ratio division drops a service with no 5xx series — a dead service vanishes from its own ratio, so `up` must run first in step 2; `ServiceDown` carries `job`/`instance`, so a `service_name`-only alert reader misses it; availability drills fire the whole warning board on the relays; stopped container = DNS name gone (Errno -2); trace signature = no payments span at all; direct probe reads `000`; teardown ≠ recovery for the leak (RSS plateau persists).)*
 - **Build:** `docs/investigation/playbooks/resources.md`, `docs/investigation/playbooks/availability.md`, and one worksheet each.
 - **The lesson:** `memory_leak` raises no alert — find it from `process_resident_memory_bytes{service_name="payments"}` climbing. `ServiceDown` is a manual `docker compose stop payments`, then `up == 0` and 502s at the gateway.
 - **Verified:** both faults found and localized; the gaps (no memory alert, no memory panel) recorded for M4.5.
+
+**Session checklist** — one box per session; tick it here before stopping. Read this file plus only the files named in the box. M4.3 overflowed a single context window (two live drills plus doc edits in one session); M4.4 is three small sessions instead. No prep boxes needed — the method doc and worksheet template already exist from M4.2.
+
+- [x] **M4.4.1 — `memory_leak` drill → `playbooks/resources.md` (live stack).** *(done 2026-12-02 — worksheet filled with live evidence in `playbooks/resources.md`; Q20 (memory range query) appended to `queries.md`. New sharp edges for M4.5: `process_*` metrics carry `job`/`instance`, not `service_name` — the planned query returned empty; the 5xx-ratio division drops services with no 5xx series since restart (absence = zero); the leak traffic itself pushed p99 to 3.37 s, leaving `HighLatencyP99` pending ~5 min (never firing); the runner is sequential, so "every 0.05 s" is really ~0.35 s per request; two payments calls per order = ~2 MiB per `GET /orders`; post-disable RSS stays at the plateau — teardown ≠ recovery.)* Read only: this M4.4 section, `docs/investigation/README.md` (step 2 + sharp edges), `docs/investigation/playbook-template.md`, `faults/catalog.json` (the `memory_leak` entry). Copy the template to `docs/investigation/playbooks/resources.md`, then run `python -m faults.run run memory_leak --no-disable` (no `--wait-alert` — this scenario raises no alert; the runner skips the wait anyway). Fill the worksheet live: the memory climb (`process_resident_memory_bytes{service_name="payments"}` before vs after the 50 requests, as one range query spanning the drill; orders/gateway stay flat — that contrast is the localization), the `curl -s localhost:9090/api/v1/alerts` result showing nothing firing (that absence is the evidence), one trace/log row showing traffic flowed all-200, and the `fault_injected` lines naming the fault. Append the memory query to `queries.md` as the next free Q number with its real output. Teardown: `python -m faults.run disable memory_leak`, paste `GET /faults` confirming it's off. Gaps for M4.5: no memory alert, no memory panel (confirm the panel is missing in the Grafana dashboard). *Done when:* every row holds pasted evidence or "not observable", the query is in `queries.md`, teardown confirmed, box ticked (add a one-line where-I-stopped note if partial).
+
+- [x] **M4.4.2 — `ServiceDown` drill → `playbooks/availability.md` (live stack; ≥6 min after any firing alert).** *(done 2026-12-02 — worksheet filled with live evidence; Q21 (`up`) and Q22 (relay 502s / dead service absent from its own ratio) appended to `queries.md`. New sharp edges for M4.5: `ServiceDown` carries `job`/`instance` labels, no `service_name` — an alert reader filtering by `service_name` sees only the relay warnings and misses the one critical naming payments; the dead service vanishes from its own error ratio (division drops it), so orders/gateway look "worst" — `up` must run first in step 2; the ~4 s connection-failure wait is real latency, so `HighLatencyP99` fired on both relays (p99 = 4.975 s) — availability drills fire the entire warning board while the dead service gets nothing; Docker's embedded DNS drops the name with the container (orders logged `reason="error", error="[Errno -2] Name or service not known"` — not timeout, not refused); trace signature = no payments span at all vs `dependency_timeout`'s hung-but-present span; direct probe reads `000` (no HTTP status exists); resolved webhook `endsAt` equals the first `up==1` scrape, fingerprint stable; relay `HighErrorRate` kept firing after payments returned, as the sequencing note predicted.)* Read only: this M4.4 section, `docs/investigation/README.md` (the three alerts, step 2's `up == 0` branch, sharp edges), `playbook-template.md`, the last section of `queries.md` (format only). `ServiceDown` has no catalog entry — it is manual: `docker compose stop payments`, then drive ~10 `GET /orders` at the gateway with curl and record the 502s. Copy the template to `docs/investigation/playbooks/availability.md` and fill it live: `up == 0` (Q5's query), the ServiceDown alert firing (critical — wait the rule's 30 s plus a scrape, then paste), the webhook payload line, gateway and orders status codes, and whether `HighErrorRate` also fires on orders (relay symptom — paste whatever you see). Teardown: `docker compose up -d payments`, then paste `up == 1` and the alert resolving. Append the `up` and 502 queries to `queries.md` with real outputs. *Done when:* worksheet complete, payments confirmed back up (pasted), queries appended, gaps noted, box ticked.
+
+- [x] **M4.4.3 — availability discriminators + wrap-up (no Docker).** *(done 2026-12-02 — availability pair's five-signal table added to README (alert fired, `up`, payments memory series, gateway `GET /orders`, how you discover it), citing both playbooks and Q20–Q22; scope paragraph marked proven; the drills confirmed the existing sharp edges (no memory alert/panel, manual RSS check) rather than contradicting them, so that bullet is unchanged; M4.4 ticked end to end, Next → M4.5.)* Read only: this M4.4 section, `playbooks/resources.md`, `playbooks/availability.md`, `docs/investigation/README.md` (the two existing discriminator tables as the format). Add the availability pair's table to that README — signal vs `memory_leak` vs `ServiceDown`: alert fired (none / ServiceDown critical), `up` (1 / 0), the payments memory series (climbing / gone with the scrape), gateway `GET /orders` (200 / 502), how you discover it (manual memory check / the alert). Update the scope paragraph ("proven" + date) and the sharp-edges memory bullet if the drills contradicted it. Then tick M4.4 in the step index and the Done list, and move the Next pointer to M4.5. *Done when:* the table cites both playbooks, no doc claims a result the worksheets don't show, and TRACKER.md is consistent end to end.
+
+**Sequencing note:** M4.4.1 first, on a clean alert state — its whole point is that nothing fires. M4.4.2 leaves `HighErrorRate` on orders firing for ~5 min after payments returns (the 502s stay in the 5-minute window), so keep the drills ≥6 min apart or in separate sessions, and never capture memory evidence while that alert lingers.
+
+**Session hygiene:** one session = one box. Read only the files the box names — not the whole repo, not old playbooks, not all of `queries.md`. Paste evidence into the worksheet as you go. Before stopping: tick the box, and if you stop mid-box add a one-line "where I stopped" note. Never leave an unverified claim in a doc.
 
 ### M4.5 — Agent contract, gaps, results ⬜
 - **Build:** `docs/investigation/agent-requirements.md` — for each scenario: symptom, first discriminating query, decision rule, tool needed. Refine the section-8 tool signatures, write the investigation order and stop conditions, and add a results table (scenario, detection source, time-to-localize, gotchas) plus a gap list (memory alert/panel, deploy history, alert payload fields). Update `docs/observability-agent-plan.md` if a decision changes.
@@ -111,6 +124,7 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] M4.1: Drill runner + scenario catalog
 - [x] M4.2: Investigation method + error drills (method doc, worksheet template, both worksheets with live evidence, `queries.md`)
 - [x] M4.3: Latency drills (`playbooks/latency.md`, both worksheets with live evidence, p99 + TraceQL duration queries in `queries.md`, README latency discriminators)
+- [x] M4.4: Silent and availability drills (`playbooks/resources.md` + `playbooks/availability.md`, both worksheets with live evidence, `up`/memory/502 queries in `queries.md`, README availability discriminators)
 
 ## In flight / Next
 - [x] **M3.1 — Payments service**
@@ -125,9 +139,9 @@ Phase 4 builds no new features. You take each fault from Phase 3, investigate it
 - [x] **M4.1 — Drill runner + scenario catalog**
 - [x] **M4.2 — Investigation method + error drills**
 - [x] **M4.3 — Latency drills**
-- [ ] **M4.4 — Silent and availability drills**
+- [x] **M4.4 — Silent and availability drills**
 - [ ] **M4.5 — Agent contract, gaps, results**
-- **Next:** M4.4 — silent and availability drills. Write `docs/investigation/playbooks/resources.md` and `availability.md` with one worksheet each: `memory_leak` (no alert — find it from `process_resident_memory_bytes{service_name="payments"}` climbing) and `ServiceDown` (manual `docker compose stop payments`, then `up == 0` and 502s at the gateway). Record the gaps (no memory alert, no memory panel) for M4.5.
+- **Next:** M4.5 — agent contract, gaps, results (`docs/investigation/agent-requirements.md`; see the M4.5 section above for scope). Read TRACKER.md plus only the files that section names.
 
 ## Open questions / blockers
 - None blocking the plan itself.

@@ -570,6 +570,115 @@ Observed in **L1**: the same query returns **zero lines** — orders never
 gave up, it just waited and got its 200s. That presence-vs-absence is the
 fastest log-level separator between the two latency scenarios.
 
+## Resource checks (M4.4 — the silent fault)
+
+### Q20 — resident memory per service, one range query (the `memory_leak` signal)
+
+**Tells you:** which service is hoarding memory — the only observable a
+`memory_leak` produces. Run it as **one range query spanning the suspect
+window** and read the two ends: a leaking service staircases up, its
+relays stay flat, and that contrast is the localization. Observed in the
+M4.4.1 `memory_leak` drill (2026-12-02, `playbooks/resources.md`).
+
+```bash
+curl -s -G localhost:9090/api/v1/query \
+  --data-urlencode 'query=process_resident_memory_bytes{job=~"gateway|orders|payments"}[5m]'
+```
+
+**Sharp edge:** `process_*` metrics carry the scrape labels `job` and
+`instance` — **not** `service_name`. The "obvious"
+`{service_name="payments"}` selector returns `{"result":[]}` silently
+(verified at the drill's 13:04:00Z baseline). This is the one metric
+family in the stack you must select by `job`.
+
+Observed (5 s samples; burst 13:04:23–13:04:41, 100 × 1 MiB injections):
+
+```
+payments  67,883,008 B  flat through 13:04:19
+          69,849,088 @13:04:24 → 101,982,208 @13:04:29
+          → 131,866,624 @13:04:34 → 167,518,208 @13:04:39
+          → 173,809,664 @13:04:44 (plateau)   Δ ≈ +101 MiB
+orders    71,061,504 → 71,553,024             Δ +0.5 MiB
+gateway   70,508,544 → 70,897,664             Δ +0.4 MiB
+```
+
+No alert fired at any point — the drill's one nuance is that the leak
+traffic itself pushed p99 to 3.37 s and left `HighLatencyP99` *pending*
+for ~5 min (never firing; `for: 1m` vs an ~18 s burst). Full evidence in
+`playbooks/resources.md`. For Phase 5: nothing in the alerting layer
+will ever point here — the memory lookup has to happen unprompted, and
+it must select by `job`.
+
+## Availability checks (M4.4 — the container-down fault)
+
+### Q21 — `up`: the one query that names the dead service
+
+**Tells you:** which scrape target is gone. `ServiceDown` is a scrape alert,
+so this is both the alert's own expression and the fastest localization —
+a stopped container has no metrics, no logs, no traces; `up` is the only
+series that still speaks its name. Observed in the M4.4.2 `ServiceDown`
+drill (2026-12-02, `playbooks/availability.md`).
+
+```bash
+curl -s 'localhost:9090/api/v1/query?query=up'
+```
+
+Observed at drill time (payments stopped 16:09:10Z; this scrape 16:10:10Z):
+
+```
+payments {"instance":"payments:8002","job":"payments"}  0
+orders   {"instance":"orders:8001","job":"orders"}      1
+gateway  {"instance":"gateway:8000","job":"gateway"}     1
+```
+
+**Sharp edge:** `up` carries `job`/`instance`, never `service_name` — the
+same labeling as Q20's `process_*` family, and the `ServiceDown` alert
+inherits it. Every other alert in the stack names its service via
+`service_name`; an agent step that filters alerts by `service_name` will
+see only the *relay* warnings (gateway/orders) and miss the one critical
+alert that names payments. Baseline before the drill: all three `1`.
+
+**Timing, verified:** `activeAt` 16:09:15Z (first failed scrape) → firing
+16:09:45Z (`for: 30s`) → webhook firing delivered 16:10:00Z → restore →
+first `up == 1` scrape 16:12:51Z → resolved webhook 16:13:00Z with
+`endsAt 16:12:50Z`, fingerprint stable (`88cf78d7fdf10783`) across both
+deliveries.
+
+### Q22 — the relay 502s, and the dead service's absence from its own ratio
+
+**Tells you:** what the chain looks like from above when the deepest
+service is gone. Run the step-2 5xx ratio and the rate by service ×
+status: the dead service has **no series at all** (the ratio's division
+silently drops it), while its two upstream relays run at 100% errors.
+Observed in the M4.4.2 drill, driven by 10 × `GET /orders` at the gateway
+(10 × **502**, each ~4 s — the failure wait is real latency, so
+`HighLatencyP99` fired on both relays too, p99 = 4.975 s).
+
+```bash
+# 5xx ratio per service (the HighErrorRate expression)
+curl -sG localhost:9090/api/v1/query --data-urlencode \
+  'query=sum by (service_name) (rate(http_server_requests_total{http_response_status_code=~"5.."}[5m])) / sum by (service_name) (rate(http_server_requests_total[5m]))'
+
+# 502 rate by service — the relay signature
+curl -sG localhost:9090/api/v1/query --data-urlencode \
+  'query=sum by (service_name, http_response_status_code) (rate(http_server_requests_total{http_response_status_code=~"5.."}[5m]))'
+```
+
+Observed (16:11:46Z, payments still down):
+
+```
+ratio:  gateway 1    orders 1    (payments: no series)
+502s:    gateway 0.032/s   orders 0.033/s   (payments: no series)
+rates:   gateway 0.0308/s  orders 0.0312/s
+```
+
+**Why absence is the finding:** `random_500s`/`bad_deploy` show payments
+series with 100%-of-routes erroring — *present but sick*. `ServiceDown`
+shows an empty result set for the suspect — *gone*. An agent ranking
+services by error ratio alone picks orders or gateway here (both look
+"worst"); `up` must run first, exactly as step 2 orders it. Full evidence
+in `playbooks/availability.md`.
+
 ## Reproducing the drills
 
 The full setup and teardown command sequences, with runner output, are in
