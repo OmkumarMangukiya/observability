@@ -13,6 +13,7 @@ from agent.tools.metrics import (
     query_metrics,
 )
 from agent.tools.redaction import REDACTED, redact
+from agent.tools.trace_detail import Trace, TraceSpan, get_trace
 from agent.tools.traces import TraceRef, TraceSearch, find_traces
 
 __all__ = [
@@ -32,11 +33,14 @@ __all__ = [
     "TargetState",
     "ToolError",
     "ToolResult",
+    "Trace",
     "TraceRef",
     "TraceSearch",
+    "TraceSpan",
     "check_up",
     "find_traces",
     "get_memory",
+    "get_trace",
     "list_alerts",
     "loki_client",
     "prometheus_client",
