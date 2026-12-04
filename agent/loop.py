@@ -10,6 +10,13 @@ a structured root-cause incident report.
 import os
 from typing import Any
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
+DEFAULT_MODEL = "claude-opus-5-5"
+"""Model used when neither the constructor nor ANTHROPIC_MODEL names one."""
+
 
 class ObservabilityAgentLoop:
     """Core autonomous investigation loop for incident diagnosis."""
@@ -17,13 +24,15 @@ class ObservabilityAgentLoop:
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "claude-3-5-sonnet-20241022",
+        model: str | None = None,
         max_steps: int = 15,
     ) -> None:
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
-        self.model = model
+        env_model = os.getenv("ANTHROPIC_MODEL", "").strip()
+        self.model = model or env_model or DEFAULT_MODEL
         self.max_steps = max_steps
         self.messages: list[dict[str, Any]] = []
+        logger.info("agent_loop_initialized", model=self.model, max_steps=max_steps)
 
     def run_investigation(self, alert_context: dict[str, Any]) -> dict[str, Any]:
         """
@@ -45,4 +54,4 @@ class ObservabilityAgentLoop:
 
 
 if __name__ == "__main__":
-    print("Observability Agent Loop skeleton initialized.")
+    logger.info("agent_loop_skeleton_initialized")
