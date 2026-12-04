@@ -1,0 +1,45 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "streams",
+    "result": [
+      {
+        "stream": {
+          "service_name": "gateway"
+        },
+        "values": [
+          [
+            "1796188168846500000",
+            "{\"event\":\"orders_call_failed\",\"dependency\":\"orders\",\"reason\":\"error\",\"error\":\"[Errno -2] Name or service not known\"}"
+          ],
+          [
+            "1796188168849000000",
+            "not json at all"
+          ]
+        ]
+      },
+      {
+        "stream": {
+          "service_name": "payments"
+        },
+        "values": [
+          [
+            "1796188168847000000",
+            "{\"event\":\"fault_injected\",\"fault\":\"random_500s\",\"path\":\"/payments/process\",\"rate\":0.3,\"service\":\"payments\",\"trace_id\":\"8c6f440f1b6a17241a1a1e5496668641\",\"level\":\"info\"}"
+          ],
+          [
+            "1796188168848400000",
+            "{\"event\":\"request_completed\",\"method\":\"POST\",\"route\":\"/payments/process\",\"status_code\":500,\"duration_ms\":0.693,\"trace_id\":\"8c6f440f1b6a17241a1a1e5496668641\",\"api_key\":\"sk-live-should-not-leak\"}"
+          ]
+        ]
+      }
+    ],
+    "stats": {
+      "summary": {
+        "totalLinesProcessed": "4",
+        "totalPostFilterLines": "4",
+        "totalEntriesReturned": "4"
+      }
+    }
+  }
+}

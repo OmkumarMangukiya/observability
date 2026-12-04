@@ -4,6 +4,7 @@ from agent.tools.alerts import Alert, AlertBoard, list_alerts
 from agent.tools.availability import AvailabilityReport, TargetState, check_up
 from agent.tools.base import ToolError, ToolResult
 from agent.tools.http import JsonApiClient, loki_client, prometheus_client, tempo_client
+from agent.tools.logs import LogLine, LogSearch, search_logs
 from agent.tools.memory import MemoryReport, MemorySample, MemorySeries, get_memory
 from agent.tools.metrics import (
     MetricSample,
@@ -19,6 +20,8 @@ __all__ = [
     "AlertBoard",
     "AvailabilityReport",
     "JsonApiClient",
+    "LogLine",
+    "LogSearch",
     "MemoryReport",
     "MemorySample",
     "MemorySeries",
@@ -35,5 +38,6 @@ __all__ = [
     "prometheus_client",
     "query_metrics",
     "redact",
+    "search_logs",
     "tempo_client",
 ]

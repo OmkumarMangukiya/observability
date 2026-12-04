@@ -285,6 +285,9 @@ status, `duration_ms`), `fault_injected` (names the fault + params +
   `[Errno -2]` text is Docker-DNS-specific, availability.md gotcha 6).
 - Returns line counts too (Loki's `totalPostFilterLines`) — the drills
   used them as evidence of volume.
+- **JSON only, by contract:** every service logs structlog JSON. Plain-text
+  lines are returned verbatim and cannot be key-redacted, so a future
+  service must keep JSON logging if filters and redaction are to work.
 
 ### `find_traces(service: str, *, min_duration_ms: int, status: str | None = None, start: datetime, end: datetime) -> list[TraceRef]`
 
