@@ -186,27 +186,27 @@ service — you'll drown in log lines from the wrong one.
   is the guilty one?
 - **Where:** Tempo — search for failing traces of the suspect, then pull one
   whole trace by ID. In Grafana: Explore → Tempo.
-- **Starting queries** (verified 2026-12-02 during the `random_500s` drill —
-  see `playbooks/errors.md`):
+- **Starting queries** (verified 2026-12-02 during the `random_500s` drill;
+  the `status` search re-verified 2026-12-04 in M4.6 — see
+  `playbooks/errors.md`):
   ```text
-  # TraceQL search for failing payments spans
+  # TraceQL search for failing payments spans — works (M4.6 re-run:
+  # 13/13 drill error traces; ~11 s of search-index lag on fresh ones).
   # `status` is a NAMED intrinsic: compare to `error`, never to a number.
   { resource.service.name = "payments" && status = error }
 
-  # latency variant — this one WORKS on this stack (verified in the
-  # M4.3 drills, see playbooks/latency.md):
+  # latency variant (verified in the M4.3 drills, see playbooks/latency.md):
   { resource.service.name = "payments" && duration > 2s }
 
   # fetch one whole trace by id (the Accept header is required,
   # otherwise Tempo returns protobuf instead of JSON)
   curl -s -H 'Accept: application/json' localhost:3200/api/traces/<trace_id>
   ```
-  **Verified caveat:** on this stack the `status = error` search executed
-  but returned `"traces": []` even while payments error spans existed
-  (recorded as a gap for M4.5) — while the `duration > 2s` variant returned
-  matched slow traces directly. So: for latency, search Tempo by duration;
-  for errors, take the `trace_id` from the Loki `event="fault_injected"`
-  line (step 6's query shape), then fetch it by id as above.
+  **Verified caveat:** always pass `start`/`end` to the search — without
+  bounds it covers only a recent window, so older traces are silently
+  missed (M4.6). For error traces younger than the ~11 s index lag, take
+  the `trace_id` from the Loki `event="fault_injected"` line (step 6's
+  query shape), then fetch it by id as above.
 - **Next:** read the trace top-down. The guilty span is the deepest one with
   an error status, or — for latency cases — the span whose **self-time**
   (its duration minus its children's) dominates. "Slow itself" vs "slow
@@ -360,15 +360,15 @@ the 5-minute window drains before you captured it.
   `request_completed` log line. The trace span's `http.route` keeps the real
   route. Attribute routes via traces, and read partial-vs-total as "are 2xx
   still flowing on real routes?" (verified in the `random_500s` drill).
-- **Tempo search: `status` comes back empty, `duration` works.** A valid
-  `{ resource.service.name = "..." && status = error }` search returned zero
-  traces on this stack while error spans existed — but
-  `{ ... && duration > 2s }` returned matched slow traces directly
-  (verified in the M4.3 drills). So: error drills get trace IDs from Loki's
-  `fault_injected` lines and fetch by id — with `Accept: application/json`;
-  latency drills can search Tempo directly. The search endpoint takes **no
-  time window** by default, so older drills' traces pollute results — pass
-  bounds or filter by timestamp. Status-search gap recorded for M4.5.
+- **Tempo search: pass time bounds, expect brief index lag.** The
+  `status = error` search **works** (re-verified 2026-12-04, M4.6: 13/13
+  drill error traces matched; the earlier "returns empty" record was
+  search-index lag on freshly ingested traces, and the spans always
+  carried error status). The same lag means a trace is searchable ~11 s
+  after its request — if a just-fired fault's trace is missing, re-query
+  or fall back to Loki's `fault_injected` line for the trace id. The
+  search endpoint covers **only a recent window** by default — older
+  traces are silently missed without `start`/`end` bounds.
 - **p99 is bucket-quantized and window-sensitive:** `histogram_quantile`
   interpolates inside bucket edges (a real 3 s shows as ~5, a real 6 s as
   ~7.5), clips to the top finite bucket edge when true latency overflows it

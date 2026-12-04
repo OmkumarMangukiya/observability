@@ -153,8 +153,9 @@ The TraceQL **duration search** — the new query this drill exists to prove:
 curl -sG localhost:3200/api/search --data-urlencode 'q={ resource.service.name = "payments" && duration > 2s }'
 ```
 
-Observed (trimmed) — **the search works**, unlike the `status = error`
-search that returned empty in the error drills:
+Observed (trimmed) — **the search works** (the `status = error` search that
+returned empty in the error drills was later re-verified as working too —
+M4.6; the empty result had been search-index lag):
 
 ```json
 {"traces":[{"traceID":"5fa4a4921a6a4a27268ae8f88d060b87","rootServiceName":"gateway","rootTraceName":"GET /orders","durationMs":6282,"spanSet":{"spans":[{"spanID":"edbf2520ff224e14","durationNanos":"3175628448"},{"spanID":"38d2e704aff03780","durationNanos":"3096018592"}],"matched":2}}]}
@@ -259,11 +260,15 @@ payments answering (this drill) or at least receiving.
 
 ## Gotchas / gaps for M4.5
 
-1. **TraceQL `duration` search works; `status` search does not.** The exact
-   query shape that failed for errors (`{ … && status = error }` → empty)
-   succeeds for latency (`{ … && duration > 2s }` → matched spans). Phase 5's
-   trace tool needs two paths: duration search for latency, Loki
-   `fault_injected` → trace-id → fetch-by-id for errors.
+1. **TraceQL `duration` search works; the `status` search's "broken" record
+   was closed in M4.6.** The error-side empty result was momentary
+   search-index lag, not a defect — re-run matched 13/13 drill error
+   traces (~11 s lag on fresh ones). Phase 5's trace tool searches Tempo
+   directly for both latency (`duration > Xs`) and errors
+   (`status = error`), keeping the Loki `fault_injected` → trace-id →
+   fetch-by-id path only as the fresh-trace fallback. Pass
+   `start`/`end` always: the unbounded search covers only a recent window
+   (M4.6).
 2. **p99 is bucket-quantized.** Real durations 3.1 s / 6.2 s showed as p99
    4.97 s / 7.475 s — `histogram_quantile` interpolates inside the 5 s and
    7.5 s bucket edges. Read p99 as "which bucket", never as an exact latency;

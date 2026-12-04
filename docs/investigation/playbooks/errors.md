@@ -129,10 +129,16 @@ curl -sG localhost:3200/api/search --data-urlencode 'q={ resource.service.name =
 {"traces": [], "metrics": {"inspectedBytes": "2596947", "completedJobs": 1, "totalJobs": 1}}
 ```
 
-The query **executes but returns zero traces** on this stack even while
-payments error spans existed — recorded as a gap for M4.5. The working path:
-take `trace_id` from the Loki `event="fault_injected"` line, then fetch by id
-(with the `Accept: application/json` header, or Tempo returns protobuf).
+The query **executed but returned zero traces** during the W1 drill —
+recorded as a gap for M4.5, and **re-verified as working in M4.6**
+(2026-12-04): the identical query matched 13/13 fresh drill error traces,
+and a newly injected failure became searchable ~11 s after the request.
+The spans always carried `STATUS_CODE_ERROR` (the guilty-span row below
+showed it at W1 time), so the empty result was search-index lag on
+freshly ingested traces, not a stack defect. The Loki path below still
+wins for the first ~11 s of a fault's life, and the search needs
+`start`/`end` bounds or it silently misses traces outside its recent
+default window (M4.6).
 
 | Field | Value |
 |---|---|
@@ -219,10 +225,12 @@ marker in Loki. All three point to a partial route-level fault.
 2. **Upstream ratios are amplified, not origin ratios.** 30% at payments
    becomes ~51% at orders/gateway (two payments calls per `GET /orders`). A
    naive "highest error ratio is the culprit" rule mislocalizes.
-3. **Tempo `/api/search` returned zero traces** for a syntactically valid,
-   semantically correct TraceQL error query while error spans existed. The
-   agent needs the Loki `fault_injected` → `trace_id` → `GET /api/traces/<id>`
-   path instead. Gap: fix or configure Tempo search before trusting it.
+3. **Tempo `/api/search` status gap — closed in M4.6.** The W1 zero-trace
+   result was momentary search-index lag, not a defect: the re-run matched
+   13/13 drill error traces, and W1's own spans already carried
+   `STATUS_CODE_ERROR`. Keep the Loki `fault_injected` → `trace_id` →
+   `GET /api/traces/<id>` path for traces younger than ~11 s, and pass
+   `start`/`end` — without bounds the search covers only a recent window.
 4. **TraceQL `status` is a named intrinsic.** `status = 2` is a hard error
    ("binary operations must operate on the same type"); the working form is
    `status = error`.

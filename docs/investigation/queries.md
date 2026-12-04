@@ -31,7 +31,7 @@ logged.
 | Q6 | 4 Route | 5xx by route × status | W1: real-route 2xx flowing + `unmatched` 5xx → partial |
 | Q7 | 4 Route | 2xx by route | W2: zero 2xx on `/payments/process` → total |
 | Q8 | 4 Route | 5xx by route on the suspect | W2: all 5xx under `unmatched`, same label loss |
-| Q9 | 5 Trace | TraceQL error search | executes, returns `"traces": []` — gap for M4.5 |
+| Q9 | 5 Trace | TraceQL error search | **works** (M4.6 re-run): 13/13 drill error traces matched; W1's empty result was index lag, not a defect |
 | Q10 | 5 Trace | `GET /api/traces/<id>` | full span chains; payments span deepest and guilty |
 | Q11 | 6 Logs | Loki by `trace_id` | `fault_injected` + `request_completed` for that request |
 | Q12 | 6 Logs | Loki by `event="fault_injected"` | names the fault verbatim (`rate=0.3` vs no rate) |
@@ -253,21 +253,42 @@ label for injected faults.
 
 ## Step 5 — Trace
 
-### Q9 — search Tempo for failing spans (known-broken)
+### Q9 — search Tempo for failing spans
 
-**Tells you:** (intended) failing traces of the suspect service. Actual
-behavior on this stack: the query is valid and executes, but returns no
-traces even while error spans exist. Recorded as a gap for M4.5.
+**Tells you:** failing traces of the suspect service. Re-verified
+2026-12-04 (M4.6): **the search works** — the W1 "known-broken" record
+was a misdiagnosis, closed below.
 
 ```bash
 curl -sG localhost:3200/api/search --data-urlencode 'q={ resource.service.name = "payments" && status = error }'
 ```
 
-Observed in **W1**:
+Observed in **W1** (the original gap record):
 
 ```json
 {"traces": [], "metrics": {"inspectedBytes": "2596947", "completedJobs": 1, "totalJobs": 1}}
 ```
+
+Observed in the **M4.6 re-run** — the same query, same stack, same
+`tempo-data` volume:
+
+- Matched **13/13** traces of the fresh `random_500s` drill (30 requests,
+  13 injected failures).
+- A newly injected failure became searchable **11 s** after the request —
+  the search index lags by tens of seconds, which is the likeliest
+  explanation for W1's empty result (queried too soon, never re-run).
+- Fetching the W1 trace `8c6f440f…` by id shows its spans always carried
+  `status: STATUS_CODE_ERROR` — the FastAPI auto-instrumentation sets it
+  on 5xx, injected or not. The spans were never the problem; pinned by
+  `tests/test_fault_span_status.py`.
+- One new sharp edge: **without `start`/`end` the search covers only a
+  recent window** — the unbounded query matched nothing from two days
+  prior, while the same query bounded to that day returned 20. Without
+  bounds you silently *miss* older traces; the W1/L1-era "no time window"
+  reading only ever saw stale traces that fell inside the default window.
+
+The Loki → trace-id → fetch-by-id path (Q12 + Q10) stays as the fallback
+for traces younger than the ~11 s index lag.
 
 Two TraceQL facts proven along the way:
 - The service attribute is `resource.service.name` — dots, unlike the
@@ -534,14 +555,18 @@ Observed in **L1** — matched spans with per-span durations:
 
 Observed in **L2** — the drill's ~30 s hanging spans matched
 (`durationMs: 29998/29999`), with two caveats recorded live: the search
-**also returned L1's traces** (no time window on `/api/search` — stale
-traces pollute; pass bounds or filter by timestamp), and freshly-ingested
-traces showed `"rootServiceName": "<root span not yet received>"` (search
-index lag; the trace is already complete when fetched by id, Q10's path).
+**also returned L1's traces** (L1 fell inside `/api/search`'s recent
+default window — see Q9's M4.6 re-run for what that window hides; pass
+bounds or filter by timestamp), and freshly-ingested traces showed
+`"rootServiceName": "<root span not yet received>"` (search index lag;
+the trace is already complete when fetched by id, Q10's path).
 
 For Phase 5: latency hunting has a direct Tempo path (`duration > Xs`);
-error hunting still needs the Loki → trace-id → fetch-by-id fallback from
-Q9's gap. Same endpoint, different reliability per intrinsic.
+error hunting now does too (`status = error`, verified in Q9's M4.6
+re-run — keep the Loki → trace-id → fetch-by-id path only for traces
+younger than the ~11 s index lag). Always pass `start`/`end`: without
+bounds the search silently misses everything outside its recent default
+window.
 
 ### Q19 — the caller gave up: `payments_call_failed`
 

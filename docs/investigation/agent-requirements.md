@@ -14,8 +14,8 @@ in, a results table, and the gaps.
 
 **Honesty rule, inherited:** nothing here claims a result the worksheets
 don't show. Where the drills exposed a broken lookup (Tempo `status`
-search) or a missing signal (memory alert), it is written as a gap and the
-contract works around it.
+search — re-verified and closed in M4.6) or a missing signal (memory
+alert), it is written as a gap and the contract works around it.
 
 ## How the agent is woken
 
@@ -56,7 +56,7 @@ additions the drills forced:
 | 2 Scope | One or many? Partial or total? Ongoing? | `check_up()` **first**, then 5xx ratio, request rate, p99 per service (`query_metrics`) |
 | 3 Service | Origin, not relay? | chain-read the step-2 results; confirm direction with `*_call_failed` in logs |
 | 4 Route | Which endpoint? | route×status split (errors) or p99 by route (latency) on the suspect |
-| 5 Trace | Which span is guilty? | latency: `find_traces` by duration; errors: trace id from Loki, then `get_trace`; then span self-time math |
+| 5 Trace | Which span is guilty? | `find_traces` by duration or by `status = error`; Loki trace-id fallback while the search index catches up (~11 s); then span self-time math |
 | 6 Logs | What did it say? | `search_logs` by `trace_id`, then by event (`fault_injected`, `*_call_failed`) |
 | 7 Deploy | Did something change? | `find_deploy_markers()` — absence means *not observable*, never "no deploy" |
 
@@ -283,19 +283,25 @@ status, `duration_ms`), `fault_injected` (names the fault + params +
 - Returns line counts too (Loki's `totalPostFilterLines`) — the drills
   used them as evidence of volume.
 
-### `find_traces(service: str, *, min_duration_ms: int, start: datetime, end: datetime) -> list[TraceRef]`
+### `find_traces(service: str, *, min_duration_ms: int, status: str | None = None, start: datetime, end: datetime) -> list[TraceRef]`
 
 Tempo `GET /api/search` with
-`q={ resource.service.name = "<service>" && duration > <X>s }`.
+`q={ resource.service.name = "<service>" && duration > <X>s }`, plus
+`&& status = error` when `status="error"` is passed.
 
-- **No `status` parameter.** The `status = error` search is
-  known-broken on this stack: valid, executes, returns `"traces": []`
-  while error spans exist (Q9). Error-trace ids come from Loki lines
-  (`fault_injected`, `*_call_failed`) followed by `get_trace` — that is
-  the designed fallback, not a compromise.
-- **Always pass start/end.** The endpoint takes no time window by
-  default, so older drills' traces pollute results (Q18, L2: "12 found"
-  was 9 stale + 3 current).
+- **`status = error` works** (M4.6 re-run: 13/13 drill error traces
+  matched; a fresh one appeared 11 s after the request). The earlier
+  "known-broken" record was search-index lag, not a defect — error spans
+  always carried error status, set by the FastAPI auto-instrumentation
+  and pinned by `tests/test_fault_span_status.py`. Error-trace ids from
+  Loki lines (`fault_injected`, `*_call_failed`) followed by
+  `get_trace` stays as the fallback for traces younger than that
+  ~11 s index lag.
+- **Always pass start/end.** Without bounds the search covers only a
+  recent window — older traces are silently missed (M4.6: unbounded
+  matched nothing from two days prior; bounded matched 20). Within the
+  window, stale traces still pollute results (Q18, L2: "12 found" was
+  9 stale + 3 current).
 - The service attribute is `resource.service.name` — **dots**, unlike the
   `service_name` metric/log label (Q9).
 - Tolerate `rootServiceName: "<root span not yet received>"` on fresh
@@ -416,11 +422,15 @@ what Phase 5/6 must do about it.
    fingerprints are stable per (alert, service) — usable for
    deduplication, not for scope. Consequence: scope comes from
    `list_alerts`, never from a delivered payload.
-4. **Tempo `status` search is broken** on this stack (returns empty
-   while error spans exist, Q9) while `duration` search works (Q18).
-   Consequence: the error path is Loki → trace id → fetch by id until
-   Tempo search is fixed or configured — then `find_traces` can grow its
-   status parameter back.
+4. **Tempo `status` search — closed in M4.6.** The "broken" record was a
+   misdiagnosis: error spans always carried error status (FastAPI
+   auto-instrumentation; pinned by `tests/test_fault_span_status.py`),
+   and the re-run matched 13/13 drill traces with ~11 s of index lag on
+   fresh ones (Q9). `find_traces` has its `status` parameter back; the
+   Loki → trace id → fetch-by-id path stays as the fresh-trace fallback.
+   New sharp edge found instead: unbounded `/api/search` covers only a
+   recent window — without `start`/`end`, older traces are silently
+   missed, not merely polluted by stale ones.
 5. **Route attribution for answering faults.** Fault middleware answers
    before routing, so injected 5xx carry `http_route="unmatched"` in
    metrics and logs; only the trace span keeps the real route (Q6).
