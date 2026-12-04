@@ -104,9 +104,10 @@ was not instrumented.
 - **Symptom:** `HighErrorRate` firing on payments + both relays; the
   delivered payload names an arbitrary one of them. 200s and 502s mixed at
   the gateway.
-- **Decision rule:** 2xx **still flowing on real routes** (Q6:
-  `/payments/process` 200s at 0.138 req/s, 5xx parked under
-  `http_route="unmatched"`) + direct probe **404** (Q14) + no deploy marker
+- **Decision rule:** a **direct route split** (Q6, re-verified 2026-12-04:
+  `/payments/process` carries both 200s at 0.115 req/s and 500s at 0.054
+  req/s — injected 5xx keep the real route label since M4.7) + direct probe
+  **404** (Q14) + no deploy marker
   (Q13) → partial, route-level fault on the deepest misbehaving service.
   `fault_injected` lines then name it verbatim with `rate=0.3` (Q12).
 - **Never do:** rank by highest ratio — the origin (payments, 0.27) showed
@@ -256,10 +257,12 @@ Contract points, all observed:
   reads ~5), clipped to the top finite edge when real latency overflows
   (30 s reads exactly 10), NaN when empty. Exact durations live in traces
   and the `duration_ms` log field (Q16).
-- **Answering faults lose the route label:** fault-injected 5xx land under
-  `http_route="unmatched"` (Q6) — attribute routes via trace spans, and
-  decide partial-vs-total by "are 2xx still flowing on real routes?".
-  Delay-style faults keep the real route label (Q6, L2 re-run).
+- **Route labels are trustworthy on faulted requests (fixed in M4.7):** the
+  fault middleware resolves the route before answering, so injected 5xx carry
+  the real `http_route` (Q6 re-run, 2026-12-04); only a path no route ever
+  matches still reads `unmatched`. Partial-vs-total is a direct route split:
+  one route with mixed 200/500 = partial, every route 5xx-only = total
+  (Q6/Q7).
 
 ### `search_logs(logql: str, start: datetime, end: datetime, limit: int = 100) -> list[LogLine]`
 
@@ -431,12 +434,14 @@ what Phase 5/6 must do about it.
    New sharp edge found instead: unbounded `/api/search` covers only a
    recent window — without `start`/`end`, older traces are silently
    missed, not merely polluted by stale ones.
-5. **Route attribution for answering faults.** Fault middleware answers
-   before routing, so injected 5xx carry `http_route="unmatched"` in
-   metrics and logs; only the trace span keeps the real route (Q6).
-   Consequence: route conclusions for error faults must cite the trace
-   span, and the partial-vs-total test is "are 2xx still flowing on real
-   routes?".
+5. **Route attribution for answering faults — closed in M4.7.** The fault
+   middleware now resolves the route before answering, so injected 5xx carry
+   the real `http_route` in metrics and the real `route` in logs (re-run
+   2026-12-04: 500s at 0.054 req/s under `/payments/process` next to 200s at
+   0.115 req/s on the same route); only truly unmatched paths read
+   `unmatched`. Route conclusions can cite metrics directly again, and the
+   partial-vs-total test is a direct route split. Pinned by
+   `tests/test_fault_route_label.py`.
 6. **Loki ingestion lags minutes** (latency.md gotcha 6). Consequence:
    one re-query before claiming log absence.
 

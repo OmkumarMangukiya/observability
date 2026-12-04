@@ -260,7 +260,7 @@ make gateway's `GET /orders` fail. They are told apart in two moves:
 
 | Signal | `random_500s` (rate = 0.3) | `bad_deploy` |
 |---|---|---|
-| payments 5xx by route | only `POST /payments/process` calls fail, ~30% of them — but injected 500s carry `http_route="unmatched"` in metrics (see sharp edges); the trace span holds the real route | every application request fails, ~100% |
+| payments 5xx by route | only `POST /payments/process` calls fail, ~30% of them — the same route shows both 200s and 500s (route labels on faulted requests are correct since M4.7) | every application request fails, ~100% |
 | successful 2xx still flowing | yes, ~70% of process calls (observed 0.138 req/s of 200s) | none |
 | direct probe `GET /payments/payment-999` | **404** (unknown id — the app logic is alive) | **500** (the process itself is broken) |
 | gateway `GET /orders` | mix of 200 and 502 | all 502 |
@@ -354,12 +354,17 @@ the 5-minute window drains before you captured it.
   `service_name` as a metric label and Loki label. Same concept, three
   spellings. Also: TraceQL `status` compares only to the named values
   `ok`/`error`/`unset` — `status = 2` is a hard query error.
-- **Injected 500s lose the route label:** the fault middleware answers before
-  FastAPI matches a route, so faulted requests appear as
-  `http_route="unmatched"` in Prometheus *and* `route="unmatched"` in the
-  `request_completed` log line. The trace span's `http.route` keeps the real
-  route. Attribute routes via traces, and read partial-vs-total as "are 2xx
-  still flowing on real routes?" (verified in the `random_500s` drill).
+- **Route labels on faulted requests — fixed in M4.7.** The fault middleware
+  used to answer before FastAPI matched a route, so injected 5xx landed under
+  `http_route="unmatched"` in Prometheus and `route="unmatched"` in the
+  `request_completed` log line. The middleware now resolves the route before
+  answering: re-verified 2026-12-04 in the `random_500s` drill — injected 500s
+  carry `http_route="/payments/process"` (0.054 req/s) next to 200s on the same
+  route (0.115 req/s), the log line keeps the real route, and only a path no
+  route ever matches still reads `unmatched` (pinned by
+  `tests/test_fault_route_label.py`). Partial-vs-total is now a direct route
+  split: one route with mixed 200/500 = partial, every route 5xx-only =
+  total.
 - **Tempo search: pass time bounds, expect brief index lag.** The
   `status = error` search **works** (re-verified 2026-12-04, M4.6: 13/13
   drill error traces matched; the earlier "returns empty" record was

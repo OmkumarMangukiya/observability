@@ -275,8 +275,8 @@ payments answering (this drill) or at least receiving.
    the exact number lives in the trace and the `duration_ms` log field.
 3. **Delay faults keep the route label.** The fault middleware sleeps and
    returns `None`, so the request continues through routing — no
-   `unmatched` wrinkle (that only happens when the fault itself answers).
-   Metrics and logs both carry `/payments/process`.
+   `unmatched` wrinkle. (Answering faults used to lose the label; M4.7
+   fixed that too.) Metrics and logs both carry `/payments/process`.
 4. **Webhook delivered one notification per service** (three lines, ~5 s
    apart, fingerprints stable per (alert, service)) — same "don't trust the
    payload for scope" lesson as the error drills, now for latency.

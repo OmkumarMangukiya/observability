@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from starlette.responses import Response
+from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from common.logging import get_logger
@@ -164,10 +165,41 @@ class FaultMiddleware:
             # Handlers may sleep, so keep them off the event loop.
             response = await asyncio.to_thread(fault.handler, request, params)
             if response is not None:
+                # Answering skips the router, so stamp the route ourselves.
+                _resolve_route(scope)
                 await response(scope, receive, send)
                 return
 
         await self.app(scope, receive, send)
+
+
+def _resolve_route(scope: Scope) -> None:
+    """Set scope["route"] the way the router would, before a fault answers.
+
+    The metrics and tracing middleware read scope["route"] after the request
+    finishes. The router normally sets it, but a faulted response never
+    reaches the router — without this, injected 5xx land under
+    http_route="unmatched" in metrics and logs.
+    """
+    routes = getattr(scope.get("app"), "routes", None)
+    if routes is None:
+        return
+
+    partial: BaseRoute | None = None
+    partial_scope: dict[str, Any] = {}
+    for route in routes:
+        match, child_scope = route.matches(scope)
+        if match is Match.FULL:
+            scope["route"] = route
+            scope.update(child_scope)
+            return
+        if match is Match.PARTIAL and partial is None:
+            partial = route
+            partial_scope = child_scope
+
+    if partial is not None:
+        scope["route"] = partial
+        scope.update(partial_scope)
 
 
 class FaultToggle(BaseModel):

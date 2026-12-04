@@ -28,9 +28,9 @@ logged.
 | Q3 | 2 Scope | 5xx ratio per service | W1 payments 0.27 orders/gateway ~0.47; W2 orders/gateway 1.0 |
 | Q4 | 2 Scope | request rate per service | traffic still flowing in both drills |
 | Q5 | 2 Scope | `up` | all targets `1` |
-| Q6 | 4 Route | 5xx by route × status | W1: real-route 2xx flowing + `unmatched` 5xx → partial |
+| Q6 | 4 Route | 5xx by route × status | direct route split (fixed in M4.7): one route with mixed 200/500 → partial |
 | Q7 | 4 Route | 2xx by route | W2: zero 2xx on `/payments/process` → total |
-| Q8 | 4 Route | 5xx by route on the suspect | W2: all 5xx under `unmatched`, same label loss |
+| Q8 | 4 Route | 5xx by route on the suspect | W2: all 5xx under `unmatched` (pre-M4.7); the 5xx now sit on the real routes |
 | Q9 | 5 Trace | TraceQL error search | **works** (M4.6 re-run): 13/13 drill error traces matched; W1's empty result was index lag, not a defect |
 | Q10 | 5 Trace | `GET /api/traces/<id>` | full span chains; payments span deepest and guilty |
 | Q11 | 6 Logs | Loki by `trace_id` | `fault_injected` + `request_completed` for that request |
@@ -206,11 +206,21 @@ Observed in **W1**:
 {"metric": {"http_route": "unmatched",         "http_response_status_code": "500"}, "value": "0.05052204134779562"}
 ```
 
-The wrinkle: fault-injected 500s show up under `http_route="unmatched"`,
-not under the real route — the fault middleware answers before FastAPI
-matches a route, so the route label is never set. The signal that survives
-is **"are 2xx still flowing on real routes?"** Here `/payments/process`
-still serves 200s at 0.138 req/s → **partial** failure.
+The wrinkle W1 hit: fault-injected 500s showed up under
+`http_route="unmatched"`, not under the real route — the fault middleware
+answered before FastAPI matched a route, so the route label was never set.
+**Closed in M4.7**: the middleware now resolves the route before answering.
+Re-run 2026-12-04:
+
+```json
+{"metric": {"http_route": "/faults",           "http_response_status_code": "200"}, "value": "0.003390025865897357"}
+{"metric": {"http_route": "/payments/process",  "http_response_status_code": "200"}, "value": "0.11526087944051014"}
+{"metric": {"http_route": "/payments/process",  "http_response_status_code": "500"}, "value": "0.054366909352748224"}
+```
+
+The 5xx sit on the real route next to the 200s → **partial** failure, read
+as a direct route split (one route with mixed 200/500 = partial, every route
+5xx-only = total).
 
 Re-run in the **L2** (`dependency_timeout`) drill: route labels stay intact —
 `orders: /orders → 504`, `payments: /payments/process → 400` (the client was
@@ -247,9 +257,9 @@ nothing about app health.)
 sum by (http_route) (rate(http_server_requests_total{service_name="payments", http_response_status_code=~"5.."}[5m]))
 ```
 
-Observed in **W2**: `unmatched 0.034` — all the 5xx, same `unmatched` label
-loss as W1. Route attribution goes through traces (Q10), never through this
-label for injected faults.
+Observed in **W2**: `unmatched 0.034` — all the 5xx, the pre-M4.7 label
+loss. Since M4.7 the 5xx split across the real routes, which makes the
+total-failure read direct: every application route 5xx-only, zero 2xx.
 
 ## Step 5 — Trace
 
@@ -329,9 +339,10 @@ payments SERVER  POST /payments/process                        → 500   ← gui
 ```
 
 Note two things: the payments span keeps the **real** `http.route`
-(`/payments/process`) even though metrics called it `unmatched`, and the
-second order's payments call is absent — the first failure aborted the
-request, which is the W1 amplification seen inside one trace.
+(`/payments/process`) — in W1 only the span had it (metrics said
+`unmatched`; M4.7 fixed the metrics/log labels), and the second order's
+payments call is absent — the first failure aborted the request, which is
+the W1 amplification seen inside one trace.
 
 Observed in **W2**, trace `6cc8ea73e7f8cf72cfdc624d3b73c463`: same shape,
 four spans, payments SERVER `POST /payments/process` again deepest and
@@ -365,8 +376,10 @@ Observed in **W1** (two lines — the fault, then the completion record):
 {"method": "POST", "route": "unmatched", "status_code": 500, "duration_ms": 0.693, "event": "request_completed", "trace_id": "8c6f440f1b6a17241a1a1e5496668641", "timestamp": "2026-12-02T05:09:28.848184Z"}
 ```
 
-Same `unmatched` wrinkle as the metrics (`route` field here), same fix:
-correlate by `trace_id`, attribute route via the trace.
+The `route="unmatched"` on the second line is the W1 record — since M4.7 the
+same line carries the real route (re-run 2026-12-04:
+`{"method": "POST", "route": "/payments/process", "status_code": 500, ...}`).
+Correlating by `trace_id` still joins the two lines either way.
 
 ### Q12 — all fault injections on the service
 

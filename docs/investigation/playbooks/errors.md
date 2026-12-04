@@ -106,15 +106,17 @@ curl -sG localhost:9090/api/v1/query --data-urlencode 'query=sum by (http_route,
 {"metric": {"http_route": "unmatched", "http_response_status_code": "500"},           "value": [1796188409.984, "0.05052204134779562"]}
 ```
 
-| Failing route(s) | `http_route="unmatched"` — injected 500s never carry the real route |
+| Failing route(s) | `/payments/process` — the W1 run above predates M4.7; injected 500s keep the real route since (re-run 2026-12-04: 500s at 0.054 req/s on that route) |
 |---|---|
-| Healthy route(s) | `/payments/process` (200s flowing at 0.138 req/s), `/faults` |
+| Healthy route(s) | `/payments/process` (200s flowing — 0.115 req/s in the 2026-12-04 re-run), `/faults` |
 
-**Partial.** The fault middleware answers before FastAPI matches a route, so
-faulted requests land under `"unmatched"` in metrics *and* in the
-`request_completed` log line. The trace span's `http.route` attribute keeps the
-true route. The partial-vs-total signal that survives this is **"are 2xx still
-flowing on real routes?"** — here, yes.
+**Partial.** Before M4.7 the fault middleware answered before FastAPI matched
+a route, so faulted requests landed under `"unmatched"` in metrics *and* in
+the `request_completed` log line (the block above is the original W1 record).
+M4.7 fixed this: the middleware resolves the route before answering, and the
+2026-12-04 re-run shows the same route carrying both 200s and 500s — a
+**direct route split**. One route with mixed 200/500 = partial; every route
+5xx-only = total.
 
 ## Step 5 — Trace
 
@@ -169,6 +171,11 @@ By trace id — `{service_name="payments"} | json | trace_id="8c6f440f1b6a17241a
 {"method": "POST", "route": "unmatched", "status_code": 500, "duration_ms": 0.693, "event": "request_completed", "service": "payments", "trace_id": "8c6f440f1b6a17241a1a1e5496668641", "span_id": "30258397a1f56acf", "level": "info", "timestamp": "2026-12-02T05:09:28.848184Z"}
 ```
 
+The `route="unmatched"` on the second line is the W1 record, before M4.7
+fixed the label. The 2026-12-04 re-run writes the same completion line with
+`route="/payments/process"`
+(`{"method": "POST", "route": "/payments/process", "status_code": 500, "duration_ms": 1.016, "event": "request_completed", "trace_id": "11fd8455f258a23f11ca45dad08f9691", "timestamp": "2026-12-04T06:02:40.729754Z"}`).
+
 By event — `{service_name="payments"} | json | event="fault_injected"` (2 of 5
 returned lines; the window held 72 fault injections total per Loki's
 `totalPostFilterLines`):
@@ -202,7 +209,7 @@ semantic). Partial fault, not a broken process.
 | Field | Value |
 |---|---|
 | Service | payments |
-| Route | `POST /payments/process` (true route in the trace span; metrics/log label says `unmatched`) |
+| Route | `POST /payments/process` (in the trace span; metrics/log labels said `unmatched` in W1 — fixed in M4.7, see gotcha 1) |
 | Cause category | fault — `random_500s` at rate 0.3, named verbatim in the `fault_injected` lines |
 | Confidence | high. One result would flip it: the probe answering **500** together with **zero** app-route 2xx → `bad_deploy` |
 
@@ -217,11 +224,15 @@ marker in Loki. All three point to a partial route-level fault.
 
 ## Gotchas / gaps for M4.5
 
-1. **Injected 500s lose the route label.** Fault middleware answers before
-   routing, so faulted requests carry `http_route="unmatched"` in Prometheus
-   metrics *and* `route="unmatched"` in the `request_completed` log line. The
-   trace span keeps the real `http.route`. Route attribution must go through
-   traces; partial-vs-total must use "are 2xx still flowing".
+1. **Injected 500s lose the route label — closed in M4.7.** The fault
+   middleware now resolves the route before answering, so faulted requests
+   carry the real route in Prometheus metrics *and* in the
+   `request_completed` log line (re-run 2026-12-04: 500s at 0.054 req/s under
+   `http_route="/payments/process"`, 200s at 0.115 req/s on the same route;
+   the log line's `route` field matches). Only a path no route ever matches
+   still reads `unmatched` — pinned by `tests/test_fault_route_label.py`.
+   Route conclusions can cite metrics directly; partial-vs-total is a direct
+   route split.
 2. **Upstream ratios are amplified, not origin ratios.** 30% at payments
    becomes ~51% at orders/gateway (two payments calls per `GET /orders`). A
    naive "highest error ratio is the culprit" rule mislocalizes.
@@ -348,7 +359,7 @@ fault must be on the shared dependency.
 5xx by route on payments:
 
 ```
-unmatched  0.034   ← injected 500s, same label loss as random_500s
+unmatched  0.034   ← W2 record, before M4.7; the 5xx would now sit under each real route
 ```
 
 **Total.** No 2xx on any real route. Combined with the probe result below,
@@ -454,8 +465,11 @@ flip the conclusion.
    in the W1 run, one notification per service (three lines, same second) in
    this run. Fingerprints are stable across runs. The agent must handle
    "which services are affected" itself; the payload may under-report.
-4. **Same `http_route="unmatched"` label loss** as W1 — injected 500s carry
-   no route in metrics/logs; the trace span keeps the real one.
+4. **The `http_route="unmatched"` label loss W1 saw is closed in M4.7** —
+   the fault middleware resolves the route before answering, so injected 500s
+   now carry each real route in metrics/logs. For `bad_deploy` that means the
+   5xx split across every application route, with zero 2xx anywhere: the
+   total-failure read gets *more* direct.
 5. **Evidence timing:** with `for: 1m`, firing happens ~1 min after the bad
    deploy starts serving, and the webhook lands seconds after that. A drill
    that stops traffic early still fires — the 5-minute rate window holds the
