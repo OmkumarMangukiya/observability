@@ -1,0 +1,63 @@
+{
+  "traces": [
+    {
+      "traceID": "5fa4a4921a6a4a27268ae8f88d060b87",
+      "rootServiceName": "gateway",
+      "rootTraceName": "GET /orders",
+      "startTimeUnixNano": "1796188200000000000",
+      "durationMs": 6282,
+      "spanSet": {
+        "spans": [
+          {
+            "spanID": "edbf2520ff224e14",
+            "startTimeUnixNano": "1796188200050000000",
+            "durationNanos": "3175628448"
+          },
+          {
+            "spanID": "38d2e704aff03780",
+            "startTimeUnixNano": "1796188200100000000",
+            "durationNanos": "3096018592"
+          }
+        ],
+        "matched": 2
+      }
+    },
+    {
+      "traceID": "b169a6e8304555e49974d909683929ec",
+      "rootServiceName": "<root span not yet received>",
+      "rootTraceName": "",
+      "startTimeUnixNano": "1796188260000000000",
+      "durationMs": 29998,
+      "spanSet": {
+        "spans": [
+          {
+            "spanID": "1a2b3c4d5e6f7081",
+            "durationNanos": "29998000000"
+          }
+        ],
+        "matched": 1
+      }
+    },
+    {
+      "traceID": "4d7e96ca20f34fe3edd2cb92864173a9",
+      "rootServiceName": "payments",
+      "rootTraceName": "POST /payments/process",
+      "startTimeUnixNano": "1796188320000000000",
+      "durationMs": 3175,
+      "spanSet": {
+        "spans": [
+          {
+            "spanID": "9f8e7d6c5b4a3928",
+            "durationNanos": "3175000000"
+          }
+        ],
+        "matched": 1
+      }
+    }
+  ],
+  "metrics": {
+    "inspectedBytes": "2596947",
+    "completedJobs": 1,
+    "totalJobs": 1
+  }
+}

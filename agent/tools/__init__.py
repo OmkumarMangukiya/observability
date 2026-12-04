@@ -13,6 +13,7 @@ from agent.tools.metrics import (
     query_metrics,
 )
 from agent.tools.redaction import REDACTED, redact
+from agent.tools.traces import TraceRef, TraceSearch, find_traces
 
 __all__ = [
     "REDACTED",
@@ -31,7 +32,10 @@ __all__ = [
     "TargetState",
     "ToolError",
     "ToolResult",
+    "TraceRef",
+    "TraceSearch",
     "check_up",
+    "find_traces",
     "get_memory",
     "list_alerts",
     "loki_client",
