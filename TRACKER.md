@@ -28,8 +28,6 @@
 - [x] **M4.3 — Latency drills**
 - [x] **M4.4 — Silent and availability drills**
 - [x] **M4.5 — Agent contract, gaps, results**
-- **Next (before Phase 5 — stack and spec hardening):**
-
 
 ## Phase 5 — Agent tools (planned)
 
