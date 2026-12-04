@@ -1,0 +1,50 @@
+{
+  "status": "success",
+  "data": {
+    "alerts": [
+      {
+        "labels": {
+          "alertname": "HighErrorRate",
+          "service_name": "payments",
+          "severity": "warning"
+        },
+        "annotations": {
+          "summary": "High 5xx error rate on payments",
+          "description": "More than 5% of requests fail on payments."
+        },
+        "state": "firing",
+        "activeAt": "2026-12-02T05:09:30.083442921Z",
+        "value": "2.6785714285714285e-01"
+      },
+      {
+        "labels": {
+          "alertname": "HighLatencyP99",
+          "service_name": "orders",
+          "severity": "warning"
+        },
+        "annotations": {
+          "summary": "p99 latency above 2s on orders",
+          "description": "99th percentile latency is 2.6s on orders."
+        },
+        "state": "pending",
+        "activeAt": "2026-12-02T05:12:31.000000000Z",
+        "value": "2.6"
+      },
+      {
+        "labels": {
+          "alertname": "ServiceDown",
+          "instance": "payments:8002",
+          "job": "payments",
+          "severity": "critical"
+        },
+        "annotations": {
+          "description": "Prometheus cannot scrape payments:8002 for 30s.",
+          "summary": "payments is down"
+        },
+        "state": "firing",
+        "activeAt": "2026-12-02T05:11:15.083442921Z",
+        "value": "0e+00"
+      }
+    ]
+  }
+}
