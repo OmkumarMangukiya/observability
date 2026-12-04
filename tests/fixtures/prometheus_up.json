@@ -1,0 +1,32 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "vector",
+    "result": [
+      {
+        "metric": {
+          "__name__": "up",
+          "instance": "gateway:8000",
+          "job": "gateway"
+        },
+        "value": [1796216659.123, "1"]
+      },
+      {
+        "metric": {
+          "__name__": "up",
+          "instance": "orders:8001",
+          "job": "orders"
+        },
+        "value": [1796216659.123, "1"]
+      },
+      {
+        "metric": {
+          "__name__": "up",
+          "instance": "payments:8002",
+          "job": "payments"
+        },
+        "value": [1796216659.123, "0"]
+      }
+    ]
+  }
+}

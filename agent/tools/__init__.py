@@ -1,17 +1,26 @@
 """Read-only observability tools for the agent (Phase 5)."""
 
 from agent.tools.alerts import Alert, AlertBoard, list_alerts
+from agent.tools.availability import AvailabilityReport, TargetState, check_up
 from agent.tools.base import ToolError, ToolResult
 from agent.tools.http import JsonApiClient, loki_client, prometheus_client, tempo_client
+from agent.tools.memory import MemoryReport, MemorySample, MemorySeries, get_memory
 from agent.tools.redaction import REDACTED, redact
 
 __all__ = [
     "REDACTED",
     "Alert",
     "AlertBoard",
+    "AvailabilityReport",
     "JsonApiClient",
+    "MemoryReport",
+    "MemorySample",
+    "MemorySeries",
+    "TargetState",
     "ToolError",
     "ToolResult",
+    "check_up",
+    "get_memory",
     "list_alerts",
     "loki_client",
     "prometheus_client",
