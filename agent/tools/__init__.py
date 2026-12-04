@@ -5,6 +5,12 @@ from agent.tools.availability import AvailabilityReport, TargetState, check_up
 from agent.tools.base import ToolError, ToolResult
 from agent.tools.http import JsonApiClient, loki_client, prometheus_client, tempo_client
 from agent.tools.memory import MemoryReport, MemorySample, MemorySeries, get_memory
+from agent.tools.metrics import (
+    MetricSample,
+    MetricSeries,
+    MetricTable,
+    query_metrics,
+)
 from agent.tools.redaction import REDACTED, redact
 
 __all__ = [
@@ -16,6 +22,9 @@ __all__ = [
     "MemoryReport",
     "MemorySample",
     "MemorySeries",
+    "MetricSample",
+    "MetricSeries",
+    "MetricTable",
     "TargetState",
     "ToolError",
     "ToolResult",
@@ -24,6 +33,7 @@ __all__ = [
     "list_alerts",
     "loki_client",
     "prometheus_client",
+    "query_metrics",
     "redact",
     "tempo_client",
 ]
