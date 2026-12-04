@@ -10,7 +10,7 @@ file plus those citations — **never a re-run of the drills.**
 The method (the seven-step order, stop conditions) lives in `README.md`.
 This file adds what the *agent* needs on top of it: how it gets woken, a
 decision rule per scenario, one contract per tool with its sharp edges baked
-in, a results table, and the gaps.
+in, the guardrails, a results table, and the gaps.
 
 **Honesty rule, inherited:** nothing here claims a result the worksheets
 don't show. Where the drills exposed a broken lookup (Tempo `status`
@@ -378,7 +378,77 @@ faulted, so this call always works.
 Unchanged from the plan's section 8. **Not exercised by any Phase 4
 drill** — cause categories all came from logs and traces. Phase 5
 implements it as a plain file read; the drills impose no contract on it
-beyond existence.
+beyond existence — but the sandbox in the next section does apply to it.
+
+## Guardrails & sandbox
+
+Unlike the sections above, none of this was exercised by a drill — these
+are forward contracts for Phase 5 (the tools) and Phase 6 (the loop),
+written from the plan's guardrails note. Contracts, not implementations:
+each says *what must be guaranteed*, leaving the how to the builder.
+
+### Output truncation — every tool caps what it returns
+
+The model's context is a budget; a tool that returns 10 000 lines is a
+self-inflicted outage. One rule above all: **truncation is stated in the
+output, never silent** — a silently trimmed table becomes false evidence,
+because the model will cite the trimmed numbers as if they were complete.
+
+- **`search_logs`:** `limit` stays a parameter (default 100, hard cap
+  1 000). The return shape keeps Loki's `totalPostFilterLines`, so the
+  model sees "100 of 8 000" and narrows the query instead of believing it
+  got everything.
+- **`query_metrics`:** the `MetricTable` carries a size cap — roughly
+  50 series × 40 samples (a 10-minute window at the default `step="15s"`)
+  is the ceiling. Over the cap, the tool returns an error telling the
+  model to narrow (fewer label splits, bigger step, shorter window) —
+  never a silent trim of rows or columns.
+- **`get_trace`:** cap at ~100 spans (drill traces held single-digit
+  span counts, so this is pure safety headroom) and truncate any single
+  span attribute
+  longer than ~2 KB. Over the cap, return the root span plus the longest
+  children and say what was dropped.
+
+### `read_code` sandbox
+
+- The path is resolved against the agent's repo root (the project
+  directory, a Linux/WSL path per repo convention). A resolved path that
+  escapes it — `..`, an absolute path, a symlink pointing out — is an
+  **error**, not a best-effort read.
+- Every tool in this file is read-only (the plan's "read-only tools"
+  line). `read_code` is the only tool that touches the filesystem, so
+  it's where the rule bites; the HTTP tools are read-only by construction.
+
+### Secret redaction
+
+Every tool output passes a redaction pass **before it reaches the model**:
+values whose key looks like a secret (`*TOKEN*`, `*KEY*`, `*PASSWORD*`,
+`*SECRET*`, `.env` values) become `[REDACTED]`. `search_logs` is the likely
+leak path — apps log their config — and a `read_code` of `.env` must come
+back redacted (`*.env.example` is fine; it holds placeholders only).
+This is a tool-layer pass, not a prompt-layer hope.
+
+### Log every tool call
+
+One structured log line per call, same structlog JSON shape as the
+services: tool name, arguments, duration, result size, truncated flag.
+Two uses: debugging a wrong conclusion after the fact, and Phase 7
+scoring — the "lookups to conclusion" metric in the results table below
+is literally this log, counted.
+
+### Step and token budget
+
+The Phase 6 loop gets a hard budget per investigation:
+
+- **~20 tool calls.** The drills concluded in 2–7 (results table below);
+  20 is generous headroom, and the stop conditions cut it off first in
+  any sane run.
+- **A token ceiling for the whole conversation**, dominated by the
+  truncated tool outputs above — that's why the caps exist.
+
+Hitting either budget is a stop condition with the same rank as
+"stalled" (above): stop, write "inconclusive", list the gaps. Never
+keep going past it.
 
 ## Results table
 
