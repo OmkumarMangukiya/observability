@@ -3,6 +3,7 @@
 from agent.tools.alerts import Alert, AlertBoard, list_alerts
 from agent.tools.availability import AvailabilityReport, TargetState, check_up
 from agent.tools.base import ToolError, ToolResult
+from agent.tools.code_reader import CodeLine, CodeRead, read_code
 from agent.tools.deploys import DeployMarker, DeploySearch, find_deploy_markers
 from agent.tools.fault_switches import FaultReport, FaultState, get_faults
 from agent.tools.http import JsonApiClient, loki_client, prometheus_client, tempo_client
@@ -26,6 +27,8 @@ __all__ = [
     "Alert",
     "AlertBoard",
     "AvailabilityReport",
+    "CodeLine",
+    "CodeRead",
     "DeployMarker",
     "DeploySearch",
     "FaultReport",
@@ -60,6 +63,7 @@ __all__ = [
     "probe_service",
     "prometheus_client",
     "query_metrics",
+    "read_code",
     "redact",
     "search_logs",
     "tempo_client",

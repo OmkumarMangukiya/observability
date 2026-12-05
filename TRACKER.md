@@ -1,4 +1,4 @@
-# Tracker — last updated 2026-12-04
+# Tracker — last updated 2026-12-05
 
 ## Phase status
 | Phase | Name | Status |
@@ -8,7 +8,7 @@
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
 | 4 | Detection and localization by hand | ✅ Done (M4.1–M4.5) |
-| 5 | Agent tools | 🔄 In progress (M5.1–M5.7 done) |
+| 5 | Agent tools | 🔄 In progress (M5.1–M5.8 done) |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
 | Stretch | Kubernetes, PagerDuty, auto-remediation | ⬜ |
@@ -40,7 +40,7 @@ Spec: `docs/investigation/agent-requirements.md`. One checkbox = one fresh sessi
 - [x] **M5.5 — `find_traces`.** Tempo `/api/search` with TraceQL `resource.service.name` + `duration >`, optional `status = error`, and **always** bounded start/end. Tolerate index lag (`rootServiceName` placeholder, fresh traces missing) and stale traces in the window. Blocked by: M5.1. Accept: query built with dots (not `service_name`); status filter round-trips; unbounded call is impossible by signature.
 - [x] **M5.6 — `get_trace`.** Tempo trace fetch with `Accept: application/json`, parse **OTLP batch JSON** (`batches` → `scopeSpans`, ns durations, resource attributes for service), compute self-time = duration − sum(children), keep negative self-time meaningful. Cap ~100 spans and 2 KB per attribute, stating what was dropped. Blocked by: M5.1. Accept: fixture trace yields correct per-span self-time including a negative parent; over-cap returns root + longest children plus a dropped-count note.
 - [x] **M5.7 — `find_deploy_markers` + `probe_service` + `get_faults`.** Deploy honesty (`event="deploy"` only; empty = "not observable", never "no deploy"), direct probe returning `404`/`500`/`000` + elapsed (never `/healthz` or `/metrics`), and `GET /faults` switch listing. Blocked by: M5.1. Accept: empty marker result carries the honesty note; probe maps each status category; fault listing parses active switches.
-- [ ] **M5.8 — `read_code` + sandbox.** Line-ranged repo read resolved against the agent repo root; `..`, absolute paths, and outside-pointing symlinks are **errors**, not best-effort reads; secret redaction applies (`.env` redacted, `.env.example` allowed). Blocked by: M5.1. Accept: traversal/absolute/symlink fixtures all raise; valid range returns exactly those lines; fake secret in a file is redacted.
+- [x] **M5.8 — `read_code` + sandbox.** Line-ranged repo read resolved against the agent repo root; `..`, absolute paths, and outside-pointing symlinks are **errors**, not best-effort reads; secret redaction applies (`.env` redacted, `.env.example` allowed). Blocked by: M5.1. Accept: traversal/absolute/symlink fixtures all raise; valid range returns exactly those lines; fake secret in a file is redacted.
 - [ ] **M5.9 — Live check A: Prometheus + Loki tools.** Run `list_alerts`, `check_up`, `query_metrics`, `get_memory`, `search_logs`, `find_deploy_markers` against the running stack; capture a real alert board, a metric table, and a log search; record the evidence and any sharp edges found. Blocked by: M5.1–M5.4, M5.7. Accept: each tool returns real data from `docker compose` (no mocks), one structured log line per call, and the verification notes land in the repo.
 - [ ] **M5.10 — Live check B: Tempo + service tools.** Run `find_traces`, `get_trace`, `probe_service`, `get_faults`, `read_code` against the running stack, including a drill trace with self-time math and a sandboxed code read; write the Phase 5 acceptance note. Blocked by: M5.5–M5.8. Accept: a real trace's guilty span is identified by self-time; probe categories observed live; escape attempt raises; acceptance note committed.
 
