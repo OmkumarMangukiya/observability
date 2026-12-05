@@ -8,12 +8,13 @@
 | 2 | Milestone 1 — one request fully visible | ✅ Done (M1.1–M1.11) |
 | 3 | Expand and break things | ✅ Done (M3.1–M3.9) |
 | 4 | Detection and localization by hand | ✅ Done (M4.1–M4.5) |
-| 5 | Agent tools | 🔄 In progress (M5.1–M5.9 done) |
+| 5 | Agent tools | ✅ Done (M5.1–M5.10) |
 | 6 | Raw agent loop | ⬜ |
 | 7 | Evals | ⬜ |
 | Stretch | Kubernetes, PagerDuty, auto-remediation | ⬜ |
 
 ## In flight / Next
+- **Next: Phase 6 — Raw agent loop** (split into per-session checkboxes first).
 - [x] **M3.1 — Payments service**
 - [x] **M3.2 — Wire payments into gateway + compose**
 - [x] **M3.3 — Fault-injection framework**
@@ -42,7 +43,7 @@ Spec: `docs/investigation/agent-requirements.md`. One checkbox = one fresh sessi
 - [x] **M5.7 — `find_deploy_markers` + `probe_service` + `get_faults`.** Deploy honesty (`event="deploy"` only; empty = "not observable", never "no deploy"), direct probe returning `404`/`500`/`000` + elapsed (never `/healthz` or `/metrics`), and `GET /faults` switch listing. Blocked by: M5.1. Accept: empty marker result carries the honesty note; probe maps each status category; fault listing parses active switches.
 - [x] **M5.8 — `read_code` + sandbox.** Line-ranged repo read resolved against the agent repo root; `..`, absolute paths, and outside-pointing symlinks are **errors**, not best-effort reads; secret redaction applies (`.env` redacted, `.env.example` allowed). Blocked by: M5.1. Accept: traversal/absolute/symlink fixtures all raise; valid range returns exactly those lines; fake secret in a file is redacted.
 - [x] **M5.9 — Live check A: Prometheus + Loki tools.** Run `list_alerts`, `check_up`, `query_metrics`, `get_memory`, `search_logs`, `find_deploy_markers` against the running stack; capture a real alert board, a metric table, and a log search; record the evidence and any sharp edges found. Blocked by: M5.1–M5.4, M5.7. Accept: each tool returns real data from `docker compose` (no mocks), one structured log line per call, and the verification notes land in the repo. Evidence: `docs/investigation/live-checks/phase5-m59-prometheus-loki.md`; runner: `scripts/live_check_prom_loki.py`.
-- [ ] **M5.10 — Live check B: Tempo + service tools.** Run `find_traces`, `get_trace`, `probe_service`, `get_faults`, `read_code` against the running stack, including a drill trace with self-time math and a sandboxed code read; write the Phase 5 acceptance note. Blocked by: M5.5–M5.8. Accept: a real trace's guilty span is identified by self-time; probe categories observed live; escape attempt raises; acceptance note committed.
+- [x] **M5.10 — Live check B: Tempo + service tools.** Run `find_traces`, `get_trace`, `probe_service`, `get_faults`, `read_code` against the running stack, including a drill trace with self-time math and a sandboxed code read; write the Phase 5 acceptance note. Blocked by: M5.5–M5.8. Accept: a real trace's guilty span is identified by self-time; probe categories observed live; escape attempt raises; acceptance note committed. Evidence: `docs/investigation/live-checks/phase5-m510-tempo-services.md`; runner: `scripts/live_check_tempo_services.py`.
 
 ## Open questions / blockers
 - None blocking the plan itself.
