@@ -16,8 +16,8 @@ from agent.tools.redaction import redact
 P = ParamSpec("P")
 R = TypeVar("R")
 
-# The HTTP client is plumbing, not evidence, so its repr stays out of the logs.
-_SKIPPED_ARGUMENTS = frozenset({"client"})
+# The HTTP client/transport is plumbing, not evidence, so its repr stays out of the logs.
+_SKIPPED_ARGUMENTS = frozenset({"client", "transport"})
 
 logger = structlog.get_logger(__name__)
 

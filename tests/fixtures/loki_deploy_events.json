@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "streams",
+    "result": [
+      {
+        "stream": {
+          "service_name": "payments"
+        },
+        "values": [
+          [
+            "1796192180000000000",
+            "{\"event\":\"deploy\",\"service\":\"payments\",\"git_sha\":\"badc0de\",\"fault\":\"bad_deploy\",\"level\":\"info\",\"timestamp\":\"2026-12-02T06:16:20.000000Z\"}"
+          ]
+        ]
+      }
+    ],
+    "stats": {
+      "summary": {
+        "totalPostFilterLines": 1
+      }
+    }
+  }
+}

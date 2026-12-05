@@ -70,8 +70,7 @@ class LogSearch:
     total_lines: int | None
 
 
-@logged_tool("search_logs")
-def search_logs(
+def query_log_lines(
     logql: str,
     start: datetime,
     end: datetime,
@@ -79,32 +78,11 @@ def search_logs(
     *,
     client: JsonApiClient | None = None,
 ) -> ToolResult[LogSearch]:
-    """Search Loki over one explicit window.
+    """Run one bounded Loki query and return its lines plus honest totals.
 
-    ``start`` and ``end`` are required, so a drill cannot silently bleed into
-    the previous hour. Loki runs the query newest-first, which means the most
-    recent ``limit`` lines win when more match. Add ``| json`` before
-    filtering on fields such as ``event`` so the pipeline can read them.
-
-    JSON lines are parsed and their secret-looking keys redacted; non-JSON
-    lines are returned verbatim (services are expected to log JSON).
-
-    Args:
-        logql: A full LogQL query, for example
-            ``{service_name="payments"} | json | event="fault_injected"``.
-        start: Timezone-aware window start.
-        end: Timezone-aware window end; must be after ``start``.
-        limit: Maximum lines to return (1..``MAX_LIMIT``).
-        client: Loki client; defaults to LOKI_URL.
-
-    Returns:
-        A ``ToolResult`` whose ``data`` is the search. ``truncated`` is True
-        when Loki matched more lines than were returned, and the note states
-        "N of M". ``total_lines`` is ``None`` when Loki reported no stats.
-
-    Raises:
-        ToolError: The window, limit, or expression is invalid, Loki returned
-            an error or an unexpected shape, or a line is malformed.
+    This is the shared core behind ``search_logs`` and other log-derived
+    tools. It is deliberately not decorated: the calling tool owns the single
+    ``tool_call`` log line.
     """
     if not logql.strip():
         raise ToolError("logql must be a non-empty LogQL expression")
@@ -139,6 +117,23 @@ def search_logs(
         truncated=total_lines is not None and total_lines > len(lines),
         notes=_notes(logql, lines, total_lines),
     )
+
+
+@logged_tool("search_logs")
+def search_logs(
+    logql: str,
+    start: datetime,
+    end: datetime,
+    limit: int = DEFAULT_LIMIT,
+    *,
+    client: JsonApiClient | None = None,
+) -> ToolResult[LogSearch]:
+    """Search Loki over one explicit, bounded window.
+
+    See ``query_log_lines`` for parsing and honesty rules. This wrapper adds
+    the one ``tool_call`` log line for the model-facing tool.
+    """
+    return query_log_lines(logql, start, end, limit, client=client)
 
 
 def _validate_window(start: datetime, end: datetime) -> None:

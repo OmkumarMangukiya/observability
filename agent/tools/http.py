@@ -25,14 +25,14 @@ class JsonApiClient:
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
-    def get_json(
+    def get_json_value(
         self,
         path: str,
         *,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
-    ) -> dict[str, Any]:
-        """GET ``path`` and return its JSON object, wrapping failures in ToolError."""
+    ) -> Any:
+        """GET ``path`` and return any decoded JSON value, wrapping failures in ToolError."""
         url = f"{self.base_url}{path}"
         try:
             response = self._client.get(path, params=params, headers=headers)
@@ -42,8 +42,19 @@ class JsonApiClient:
             raise ToolError(f"GET {url} failed: {type(exc).__name__}: {exc}") from exc
         except ValueError as exc:
             raise ToolError(f"GET {url} returned invalid JSON") from exc
+        return payload
 
+    def get_json(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """GET ``path`` and return its JSON object, wrapping failures in ToolError."""
+        payload = self.get_json_value(path, params=params, headers=headers)
         if not isinstance(payload, dict):
+            url = f"{self.base_url}{path}"
             raise ToolError(f"GET {url} returned a JSON {type(payload).__name__}, expected object")
         return payload
 
