@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from agent.tools.base import ToolError, ToolResult
-from agent.tools.redaction import REDACTED
+from agent.tools.redaction import REDACTED, is_secret_key
 from agent.tools.tool_logging import logged_tool
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +23,11 @@ MAX_LINES = 400
 _ENV_PLACEHOLDERS = frozenset({".env.example", ".env.sample", ".env.template"})
 _ENV_ASSIGNMENT = re.compile(
     r"^(?P<prefix>\s*(?:export\s+)?)(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<value>.*)$"
+)
+_ASSIGNMENT = re.compile(
+    r"^(?P<prefix>\s*(?:-\s+|export\s+)?)(?P<quote>[\"']?)"
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)(?P=quote)"
+    r"(?P<separator>\s*[:=]\s*)(?P<value>.*)$"
 )
 
 
@@ -49,7 +54,7 @@ class CodeRead:
         end_line: The last returned line number (0 for an empty file).
         total_lines: How many lines the whole file has.
         lines: The returned lines, in file order.
-        redacted: True when ``.env`` values were masked before returning.
+        redacted: True when any returned value was masked as secret-looking.
     """
 
     path: str
@@ -136,10 +141,19 @@ def read_code(
         )
 
     selected = lines[start_line - 1 : last]
-    redacted = _is_secret_env_file(resolved)
-    if redacted:
-        selected = [_redact_env_line(line) for line in selected]
+    is_env = _is_secret_env_file(resolved)
+    redacted = False
+    masked: list[str] = []
+    for line in selected:
+        new_line = _redact_env_line(line) if is_env else _redact_secret_assignment(line)
+        redacted = redacted or new_line != line
+        masked.append(new_line)
+    if is_env:
+        redacted = True
         notes.append(".env values are redacted before they reach the model")
+    elif redacted:
+        notes.append("secret-looking values are redacted before they reach the model")
+    selected = masked
 
     return ToolResult(
         data=CodeRead(
@@ -207,3 +221,16 @@ def _redact_env_line(line: str) -> str:
     if match is None:
         return line
     return f"{match['prefix']}{match['key']}={REDACTED}"
+
+
+def _redact_secret_assignment(line: str) -> str:
+    """Mask the value of a ``KEY=value`` / ``KEY: value`` line for secret keys.
+
+    Non-assignment lines, non-secret keys, and empty values pass through
+    unchanged, so ordinary code and placeholders stay readable.
+    """
+    match = _ASSIGNMENT.match(line)
+    if match is None or not match["value"].strip() or not is_secret_key(match["key"]):
+        return line
+    quote = match["quote"]
+    return f"{match['prefix']}{quote}{match['key']}{quote}{match['separator']}{REDACTED}"

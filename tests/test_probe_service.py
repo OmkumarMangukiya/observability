@@ -67,16 +67,21 @@ def test_connection_failure_reports_000_without_raising() -> None:
     assert result.total == 1
 
 
-def test_timeout_reports_000_without_raising() -> None:
-    """A hanging service is also nobody home for a bounded probe."""
+@pytest.mark.parametrize("exc_type", [httpx.ReadTimeout, httpx.ConnectTimeout])
+def test_timeout_is_distinct_from_connection_failure(
+    exc_type: type[httpx.TimeoutException],
+) -> None:
+    """A hung service answered nothing in time, but it is not necessarily down."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
+        raise exc_type("timed out", request=request)
 
-    result = probe_service("payments", transport=httpx.MockTransport(handler))
+    result = probe_service("payments", timeout=2.5, transport=httpx.MockTransport(handler))
 
     assert result.data.status_code == 0
-    assert result.data.category == "unreachable"
+    assert result.data.category == "timeout"
+    assert "2.5" in result.notes[0]
+    assert result.data.error is not None
 
 
 @pytest.mark.parametrize(

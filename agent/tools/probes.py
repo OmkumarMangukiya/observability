@@ -30,8 +30,8 @@ class ProbeResult:
         status_code: The HTTP status, or 0 when no response existed (curl's
             ``000``).
         category: Coarse meaning of the status: ``healthy``, ``app_alive``,
-            ``process_broken``, ``server_error``, ``client_error``, or
-            ``unreachable``.
+            ``process_broken``, ``server_error``, ``client_error``,
+            ``timeout``, or ``unreachable``.
         elapsed_ms: Wall-clock time for the request attempt, in milliseconds.
         error: The transport error when the request could not complete.
     """
@@ -82,6 +82,22 @@ def probe_service(
             transport=transport,
         ) as client:
             response = client.get(endpoint.probe_path)
+    except httpx.TimeoutException as exc:
+        return ToolResult(
+            data=ProbeResult(
+                service=service,
+                url=url,
+                status_code=0,
+                category="timeout",
+                elapsed_ms=_elapsed_ms(started),
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+            total=1,
+            notes=(
+                f"no response within {timeout:g}s: the service may be hung or "
+                "slow, not necessarily down",
+            ),
+        )
     except httpx.HTTPError as exc:
         return ToolResult(
             data=ProbeResult(

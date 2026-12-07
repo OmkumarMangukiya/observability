@@ -15,6 +15,15 @@ _SECRET_KEY = re.compile(
 )
 
 
+def is_secret_key(name: str) -> bool:
+    """Return True when ``name`` looks like it holds a secret.
+
+    Shared by the mapping-key redactor and the line-level redactor in
+    ``code_reader``, so both agree on what a secret key is.
+    """
+    return _SECRET_KEY.search(name) is not None
+
+
 def redact(value: Any) -> Any:
     """Return a copy of ``value`` with secret-looking keys masked.
 
@@ -26,7 +35,7 @@ def redact(value: Any) -> Any:
         return replace(value, **changes)
     if isinstance(value, Mapping):
         return {
-            key: REDACTED if _SECRET_KEY.search(str(key)) else redact(item)
+            key: REDACTED if is_secret_key(str(key)) else redact(item)
             for key, item in value.items()
         }
     if isinstance(value, tuple):

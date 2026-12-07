@@ -361,11 +361,15 @@ Prometheus range query
 
 Direct HTTP GET to the service's probe route with a timeout —
 payments: `GET localhost:8002/payments/payment-999`. Returns status code
-(or `000` = unreachable) + elapsed.
+(or `000` = no HTTP response) + elapsed.
 
-- The status code is a category, observed all three ways: **404** = app
-  logic alive (partial fault), **500** = process broken (bad deploy),
-  **000** = nobody home (container down) (Q14, availability.md).
+- The status code is a category: **404** = app logic alive (partial
+  fault), **500** = process broken (bad deploy) (Q14, availability.md).
+- **000** happens two ways, and the category separates them:
+  - `timeout` — no response inside the probe timeout (5 s default): the
+    service is hung or slow, **not necessarily down**.
+  - `unreachable` — the connection itself failed (e.g. refused): nobody
+    home (container down).
 - **Never probe `/healthz` or `/metrics`** — both are exempt from faults,
   so they only prove the container is up, not that the app works (Q14).
 

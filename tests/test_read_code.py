@@ -161,6 +161,57 @@ def test_env_example_keeps_its_placeholders(tmp_path: Path) -> None:
     assert result.data.redacted is False
 
 
+def test_non_env_config_secrets_are_redacted(tmp_path: Path) -> None:
+    """Secret-looking keys are masked in ordinary config files, not just .env."""
+    root = tmp_path / "repo"
+    _write(
+        root,
+        "docker-compose.yml",
+        "services:\n"
+        "  grafana:\n"
+        "    environment:\n"
+        '      GF_SECURITY_ADMIN_PASSWORD: "admin"\n'
+        "      GF_LOG_LEVEL: debug\n",
+    )
+
+    result = read_code("docker-compose.yml", repo_root=root)
+
+    assert [line.text for line in result.data.lines] == [
+        "services:",
+        "  grafana:",
+        "    environment:",
+        "      GF_SECURITY_ADMIN_PASSWORD: [REDACTED]",
+        "      GF_LOG_LEVEL: debug",
+    ]
+    assert result.data.redacted is True
+    assert any("redacted" in note for note in result.notes)
+
+
+def test_equals_form_secrets_are_redacted(tmp_path: Path) -> None:
+    """``KEY = value`` gets the same treatment as ``KEY: value``."""
+    root = tmp_path / "repo"
+    _write(root, "settings.ini", "api_key = sk-live-123\nlog_level = debug\n")
+
+    result = read_code("settings.ini", repo_root=root)
+
+    assert [line.text for line in result.data.lines] == [
+        "api_key = [REDACTED]",
+        "log_level = debug",
+    ]
+    assert result.data.redacted is True
+
+
+def test_empty_values_are_left_alone(tmp_path: Path) -> None:
+    """An empty value holds no secret, so placeholders stay readable."""
+    root = tmp_path / "repo"
+    _write(root, "settings.ini", "api_key =\nlog_level = debug\n")
+
+    result = read_code("settings.ini", repo_root=root)
+
+    assert [line.text for line in result.data.lines] == ["api_key =", "log_level = debug"]
+    assert result.data.redacted is False
+
+
 def test_non_utf8_file_is_rejected(tmp_path: Path) -> None:
     """Binary data is not code; decoding failure is a clean error."""
     root = tmp_path / "repo"
