@@ -269,7 +269,9 @@ Contract points, all observed:
 Loki `GET /loki/api/v1/query_range`. `start`/`end` are **required
 parameters** — without them Loki searches roughly the last hour and drills
 bleed into each other (Q11's command shape). Always `| json` before
-filtering fields.
+filtering fields. A field filter (`| key=...` / `| key!=...`) written before
+any parser is rejected with the corrected query in the error, never run as a
+query that silently matches nothing.
 
 The event vocabulary the agent keys on: `request_completed` (route,
 status, `duration_ms`), `fault_injected` (names the fault + params +

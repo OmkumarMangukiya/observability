@@ -172,6 +172,79 @@ def test_missing_json_parser_is_noted() -> None:
     assert any("| json" in note for note in result.notes)
 
 
+def test_field_filter_without_parser_is_rejected() -> None:
+    """Filtering a JSON field with no parser fails fast and shows the fix."""
+    logql = '{service_name="payments"} | event="fault_injected"'
+
+    with pytest.raises(ToolError, match=r"\| json") as excinfo:
+        search_logs(logql, START, END, client=_forbidden_client())
+
+    message = str(excinfo.value)
+    assert 'event="fault_injected"' in message
+    assert '{service_name="payments"} | json | event="fault_injected"' in message
+
+
+def test_not_equal_field_filter_without_parser_is_rejected() -> None:
+    """The ``!=`` form needs a parser just as much as ``=``."""
+    logql = '{service_name="payments"} | status_code!=500'
+
+    with pytest.raises(ToolError, match=r"\| json"):
+        search_logs(logql, START, END, client=_forbidden_client())
+
+
+def test_field_filter_after_json_parser_is_allowed() -> None:
+    """A filter after ``| json`` is valid and reaches Loki unchanged."""
+    logql = '{service_name="payments"} | json | status_code=500'
+
+    result = search_logs(logql, START, END, client=_static_client(_payload()))
+
+    assert result.data.logql == logql
+
+
+def test_field_filter_after_logfmt_parser_is_allowed() -> None:
+    """``| logfmt`` extracts fields too, so it satisfies the contract."""
+    logql = '{service_name="payments"} | logfmt | status_code=500'
+
+    result = search_logs(logql, START, END, client=_static_client(_payload()))
+
+    assert result.data.logql == logql
+    assert not any("no parser" in note for note in result.notes)
+
+
+def test_json_parser_with_field_expression_counts_as_parser() -> None:
+    """``| json event="event"`` is still a parser stage."""
+    logql = '{service_name="payments"} | json event="event" | event="fault_injected"'
+
+    result = search_logs(logql, START, END, client=_static_client(_payload()))
+
+    assert result.data.logql == logql
+
+
+def test_line_filter_without_parser_is_allowed() -> None:
+    """A substring filter needs no parser; only field filters do."""
+    result = search_logs(
+        '{service_name="payments"} |= "error"', START, END, client=_static_client(_payload())
+    )
+
+    assert result.total == 4
+
+
+def test_pipe_inside_line_filter_string_does_not_hide_field_filter() -> None:
+    """A quoted ``|`` is data, so the field filter after it is still caught."""
+    logql = '{service_name="payments"} |= "a|b" | event="fault_injected"'
+
+    with pytest.raises(ToolError, match=r"\| json"):
+        search_logs(logql, START, END, client=_forbidden_client())
+
+
+def test_parser_name_inside_quoted_text_does_not_count() -> None:
+    """The word ``json`` in a regex string is not a parser stage."""
+    logql = '{service_name="payments"} |~ "json|event" | event="fault_injected"'
+
+    with pytest.raises(ToolError, match=r"\| json"):
+        search_logs(logql, START, END, client=_forbidden_client())
+
+
 def test_limit_above_hard_cap_is_rejected() -> None:
     """Over the cap the call errors with narrowing advice instead of trimming."""
     with pytest.raises(ToolError, match="cap"):

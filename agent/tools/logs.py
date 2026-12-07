@@ -28,7 +28,16 @@ MAX_LIMIT = 1000
 
 QUERY_RANGE_PATH = "/loki/api/v1/query_range"
 
-_JSON_PARSER = re.compile(r"\|\s*json\b")
+_PARSER_PREFIX = re.compile(
+    r"^(?:json|logfmt|pattern|regexp|unpack|line_format|label_format|drop|keep|decolorize)\b"
+)
+"""Pipeline stages that extract fields; a field filter needs one before it."""
+
+_FIELD_FILTER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*(?:=~|!~|!=|>=|<=|=|>|<)")
+"""A label filter such as ``event="deploy"`` or ``status_code!=500``."""
+
+_LINE_FILTER_PREFIXES = ("=", "~", ">")
+"""Stages left after splitting ``|=``, ``|~``, and ``|>`` carry these prefixes."""
 
 
 @dataclass(frozen=True)
@@ -83,11 +92,20 @@ def query_log_lines(
     This is the shared core behind ``search_logs`` and other log-derived
     tools. It is deliberately not decorated: the calling tool owns the single
     ``tool_call`` log line.
+
+    A label filter that appears before any parser stage is a hard error: it
+    would only see stream labels, never the JSON fields the contract filters
+    on. The error message includes the query with ``| json`` inserted.
+
+    Raises:
+        ToolError: The expression is empty, the window or limit is invalid, or
+            a field filter has no parser before it.
     """
     if not logql.strip():
         raise ToolError("logql must be a non-empty LogQL expression")
     _validate_window(start, end)
     _validate_limit(limit)
+    _ensure_parser_before_field_filters(logql)
 
     client = client or loki_client()
     payload = client.get_json(
@@ -160,6 +178,109 @@ def _validate_limit(limit: int) -> None:
         raise ToolError(
             f"limit {limit} exceeds the hard cap {MAX_LIMIT}; narrow the query or lower the limit"
         )
+
+
+def _ensure_parser_before_field_filters(logql: str) -> None:
+    """Reject a label filter that has no parser before it.
+
+    A field filter such as ``| event="deploy"`` only sees fields a parser
+    extracted, so without ``| json`` (or ``| logfmt`` and friends) it can never
+    match. The tool fails fast with the corrected expression instead of letting
+    the empty result read as "the service logged nothing".
+
+    Raises:
+        ToolError: A field filter appears before any parser stage.
+    """
+    saw_parser = False
+    for segment in _pipeline_segments(logql):
+        if segment.startswith(_LINE_FILTER_PREFIXES):
+            continue
+        if _PARSER_PREFIX.match(segment):
+            saw_parser = True
+        elif not saw_parser and _FIELD_FILTER.match(segment):
+            raise ToolError(
+                f"field filter `{segment}` has no parser before it; add `| json` "
+                f"after the stream selector, e.g. `{_with_json_parser(logql)}`"
+            )
+
+
+def _pipeline_segments(logql: str) -> tuple[str, ...]:
+    """Split the pipeline after the stream selector into top-level stages.
+
+    Pipes inside quoted strings (regular expressions, line-filter text) are
+    ignored, and quote escapes are honoured.
+    """
+    selector_end = _selector_end(logql)
+    if selector_end is None:
+        return ()
+
+    segments: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    escaped = False
+    for char in logql[selector_end:]:
+        if quote is not None:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ('"', "`"):
+            quote = char
+            current.append(char)
+        elif char == "|":
+            segment = "".join(current).strip()
+            if segment:
+                segments.append(segment)
+            current = []
+        else:
+            current.append(char)
+
+    segment = "".join(current).strip()
+    if segment:
+        segments.append(segment)
+    return tuple(segments)
+
+
+def _selector_end(logql: str) -> int | None:
+    """Return the index just past the stream selector's closing brace."""
+    start = logql.find("{")
+    if start == -1:
+        return None
+
+    quote: str | None = None
+    escaped = False
+    for index in range(start + 1, len(logql)):
+        char = logql[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ('"', "`"):
+            quote = char
+        elif char == "}":
+            return index + 1
+    return None
+
+
+def _with_json_parser(logql: str) -> str:
+    """Return ``logql`` with ``| json`` inserted after the stream selector."""
+    selector_end = _selector_end(logql)
+    if selector_end is None:
+        return logql
+    return f"{logql[:selector_end].rstrip()} | json{logql[selector_end:]}"
+
+
+def _has_parser(logql: str) -> bool:
+    """Return True when the pipeline has at least one parser stage."""
+    return any(_PARSER_PREFIX.match(segment) for segment in _pipeline_segments(logql))
 
 
 def _ensure_success(payload: dict[str, Any]) -> dict[str, Any]:
@@ -300,10 +421,10 @@ def _notes(logql: str, lines: tuple[LogLine, ...], total_lines: int | None) -> t
             f"narrow the query or raise limit (cap {MAX_LIMIT})"
         )
 
-    if not _JSON_PARSER.search(logql):
+    if not _has_parser(logql):
         notes.append(
-            'no `| json` parser in logql; field filters such as event="..." '
-            "need it after the stream selector"
+            'no parser in logql; field filters such as event="..." need '
+            "`| json` after the stream selector"
         )
 
     return tuple(notes)

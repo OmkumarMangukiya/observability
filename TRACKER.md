@@ -97,7 +97,7 @@ F1–F3 reproduce as described (checked against source on 2026-12-05).
     or trim with `truncated=True` + note. Pick one, state it in the docstring,
     and test it.
 
-- [ ] **F4 — `search_logs` does not enforce `| json` before field filters.**
+- [x] **F4 — `search_logs` does not enforce `| json` before field filters.**
   - **Problem:** the note is appended only after a successful query; a LogQL
     field filter with no parser is rejected by Loki, and the tool never adds
     the parser itself.
