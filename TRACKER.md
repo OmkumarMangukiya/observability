@@ -84,7 +84,7 @@ F1–F3 reproduce as described (checked against source on 2026-12-05).
     just `.env`); keep the `.env` special case. Add a fixture test using a
     non-`.env` file.
 
-- [ ] **F3 — `get_memory` has no output cap.**
+- [x] **F3 — `get_memory` has no output cap.**
   - **Problem:** returns every series/sample with `truncated` hardwired
     `False`; no `MAX_SERIES`/`MAX_SAMPLES`.
   - **Why it matters:** "truncation is stated in the output, never silent"; an

@@ -12,6 +12,7 @@ import structlog
 from agent.tools.base import ToolError
 from agent.tools.http import JsonApiClient
 from agent.tools.memory import get_memory
+from agent.tools.metrics import MAX_SAMPLES_PER_SERIES, MAX_SERIES
 
 FIXTURE = Path(__file__).parent / "fixtures" / "prometheus_memory_range.json"
 START = datetime(2026, 12, 2, 13, 4, 19, tzinfo=UTC)
@@ -117,6 +118,32 @@ def test_start_must_precede_end() -> None:
 
     with pytest.raises(ToolError, match="start must be before end"):
         get_memory("payments", END, START, STEP, client=client)
+
+
+def test_series_over_cap_raises_narrowing_error() -> None:
+    """Too many series errors with advice; it never trims the relay picture."""
+    payload = _payload()
+    payload["data"]["result"] = [
+        {
+            "metric": {"job": f"job-{index}", "instance": "target:8000"},
+            "values": [payload["data"]["result"][0]["values"][0]],
+        }
+        for index in range(MAX_SERIES + 1)
+    ]
+
+    with pytest.raises(ToolError, match=f"cap {MAX_SERIES}"):
+        _call(payload)
+
+
+def test_samples_over_cap_raises_narrowing_error() -> None:
+    """One series with too many points errors instead of dropping samples."""
+    payload = _payload()
+    row = payload["data"]["result"][0]
+    first = row["values"][0]
+    row["values"] = [[first[0] + offset, first[1]] for offset in range(MAX_SAMPLES_PER_SERIES + 1)]
+
+    with pytest.raises(ToolError, match=f"cap {MAX_SAMPLES_PER_SERIES}"):
+        _call(payload)
 
 
 def test_error_envelope_raises_tool_error() -> None:

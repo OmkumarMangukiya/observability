@@ -8,6 +8,7 @@ from typing import Any
 
 from agent.tools.base import ToolError, ToolResult
 from agent.tools.http import JsonApiClient, prometheus_client
+from agent.tools.metrics import MAX_SAMPLES_PER_SERIES, MAX_SERIES
 from agent.tools.prometheus_api import (
     ensure_success,
     labels_of,
@@ -80,6 +81,12 @@ def get_memory(
     contrast is the localization. ``process_*`` metrics carry ``job`` and
     ``instance``, never ``service_name``.
 
+    The report is capped like ``query_metrics``: at most ``MAX_SERIES``
+    series and ``MAX_SAMPLES_PER_SERIES`` samples per series. Over the cap
+    the call errors with narrowing advice instead of trimming, because a
+    trimmed staircase would misread as a plateau; ``truncated`` is
+    therefore always False.
+
     Args:
         service: The ``job`` label of the service under suspicion.
         start: Window start.
@@ -92,7 +99,8 @@ def get_memory(
         from every other job in the window (``relays``).
 
     Raises:
-        ToolError: The window is invalid or Prometheus returned an unexpected shape.
+        ToolError: The window is invalid, the result exceeds the size cap,
+            or Prometheus returned an unexpected shape.
     """
     if not service:
         raise ToolError("service must be a non-empty job name")
@@ -121,6 +129,8 @@ def get_memory(
             key=lambda item: (item.job, item.instance),
         )
     )
+    _enforce_cap(series)
+
     subject = tuple(item for item in series if item.job == service)
     relays = tuple(item for item in series if item.job != service)
 
@@ -145,6 +155,26 @@ def get_memory(
         total=len(series),
         notes=tuple(notes),
     )
+
+
+def _enforce_cap(series: tuple[MemorySeries, ...]) -> None:
+    """Reject an oversized report with narrowing advice instead of trimming it.
+
+    Raises:
+        ToolError: The result exceeds the series or per-series sample cap.
+    """
+    if len(series) > MAX_SERIES:
+        raise ToolError(
+            f"memory query returned {len(series)} series (cap {MAX_SERIES}); "
+            "narrow the window or use a bigger step"
+        )
+    for item in series:
+        if len(item.samples) > MAX_SAMPLES_PER_SERIES:
+            raise ToolError(
+                f"memory query returned {len(item.samples)} samples for job={item.job} "
+                f"(cap {MAX_SAMPLES_PER_SERIES}); narrow the query: a bigger step "
+                "or a shorter window"
+            )
 
 
 def _parse_series(row: dict[str, Any], endpoint: str) -> MemorySeries:

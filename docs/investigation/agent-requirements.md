@@ -356,6 +356,10 @@ Prometheus range query
   flat → staircase → plateau, with the relays queried in the same call
   (`job=~"gateway|orders|payments"`) — the one-vs-flat contrast is the
   localization (Q20).
+- **Capped like `query_metrics`:** at most 50 series and 40 samples per
+  series. Over the cap the call raises with narrowing advice (shorter
+  window or bigger step) instead of trimming, because a trimmed
+  staircase would misread as a plateau.
 
 ### `probe_service(service: str) -> ProbeResult`
 
